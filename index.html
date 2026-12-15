@@ -31,15 +31,16 @@
     <span id="goal-text"></span>
   </div>
 </header>
-<div id="pot" hidden><small>판돈</small><b id="pot-num">0</b></div>
+<div id="pot" hidden><span class="seg"><small>판돈</small><b id="pot-num">0</b></span><span class="seg bet" id="pot-bet" hidden><small>이번 베팅</small><b id="pot-bet-num">0</b></span></div>
+<button id="btn-zoom" type="button" hidden>원래 크기로</button>
 
 <div id="banner" aria-live="assertive"></div>
-<div id="prompt" hidden></div>
 
 <!-- 아래쪽: 내 패와 칩, 행동 단추 -->
 <footer id="hud-bottom" hidden>
+  <div id="me-cards" aria-label="내 카드"></div>
   <div id="me-row">
-    <span id="me-hand"></span>
+    <span id="me-hand"></span><span id="prompt" hidden></span>
     <span id="me-chips"><small>내 칩</small><b id="me-chips-num">0</b></span>
   </div>
   <div id="actions"></div>

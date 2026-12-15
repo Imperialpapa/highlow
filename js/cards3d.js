@@ -202,33 +202,33 @@ export class Card {
     this.glow = new THREE.Mesh(new THREE.PlaneGeometry(CARD_W * 1.9, CARD_H * 1.75), new THREE.MeshBasicMaterial({ map: glowTexture(), color: new THREE.Color(1.5, 1.05, 0.3), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
     this.glow.rotation.x = -Math.PI / 2; this.glow.position.y = -0.0012; this.glow.visible = false;
     this.mesh.add(this.glow);
-    this.s = { x: 0, y: 0, z: 0, yaw: 0, tilt: 0, flip: Math.PI };
+    this.s = { x: 0, y: 0, z: 0, yaw: 0, tilt: 0, flip: Math.PI, scale: 1 };
     this.lift = 0; this.liftTo = 0; this.glowK = 0; this.glowTo = 0; this.dim = 1; this.dimTo = 1;
     this.mesh.visible = false;
     this.moveId = 0;
   }
   apply() {
     const s = this.s, m = this.mesh;
-    m.position.set(s.x, s.y + this.lift, s.z); m.rotation.set(s.tilt, s.yaw, s.flip);
+    m.position.set(s.x, s.y + this.lift, s.z); m.rotation.set(s.tilt, s.yaw, s.flip); m.scale.setScalar(s.scale);
   }
-  place(t) { Object.assign(this.s, { yaw: 0, tilt: 0, flip: 0 }, t.pos ? { x: t.pos.x, y: t.pos.y, z: t.pos.z } : {}, { yaw: t.yaw || 0, tilt: t.tilt || 0, flip: t.flip || 0 }); this.mesh.visible = true; this.apply(); }
+  place(t) { Object.assign(this.s, { yaw: 0, tilt: 0, flip: 0 }, t.pos ? { x: t.pos.x, y: t.pos.y, z: t.pos.z } : {}, { yaw: t.yaw || 0, tilt: t.tilt || 0, flip: t.flip || 0, scale: t.scale || 1 }); this.mesh.visible = true; this.apply(); }
   /* 목표 자세로 날아간다. arc = 솟는 높이, spin = 도는 바퀴 수 */
   move(t, dur = 0.4, { arc = 0, spin = 0, easeFn = ease.outCubic } = {}) {
     const id = ++this.moveId, a = { ...this.s };
-    const b = { x: t.pos ? t.pos.x : a.x, y: t.pos ? t.pos.y : a.y, z: t.pos ? t.pos.z : a.z, yaw: t.yaw ?? a.yaw, tilt: t.tilt ?? a.tilt, flip: t.flip ?? a.flip };
+    const b = { x: t.pos ? t.pos.x : a.x, y: t.pos ? t.pos.y : a.y, z: t.pos ? t.pos.z : a.z, yaw: t.yaw ?? a.yaw, tilt: t.tilt ?? a.tilt, flip: t.flip ?? a.flip, scale: t.scale ?? a.scale };
     this.mesh.visible = true;
     return tween(dur, k => {
       if (id !== this.moveId) return;
       const s = this.s;
       s.x = lerp(a.x, b.x, k); s.z = lerp(a.z, b.z, k); s.y = lerp(a.y, b.y, k) + Math.sin(Math.PI * k) * arc;
-      s.yaw = lerp(a.yaw, b.yaw, k) + spin * TAU * (1 - k); s.tilt = lerp(a.tilt, b.tilt, k); s.flip = lerp(a.flip, b.flip, k);
+      s.yaw = lerp(a.yaw, b.yaw, k) + spin * TAU * (1 - k); s.tilt = lerp(a.tilt, b.tilt, k); s.flip = lerp(a.flip, b.flip, k); s.scale = lerp(a.scale, b.scale, k);
       this.apply();
     }, easeFn);
   }
   setGlow(on) { this.glowTo = on ? 1 : 0; }
   setDim(on) { this.dimTo = on ? 0.32 : 1; }
   setLift(v) { this.liftTo = v; }
-  hide() { this.mesh.visible = false; this.glowTo = this.glowK = 0; this.dim = this.dimTo = 1; this.lift = this.liftTo = 0; this.glow.visible = false; this.mat.color.setScalar(BASE); this.mat.emissiveIntensity = 0; this.held = false; this.moveId++; }
+  hide() { this.mesh.visible = false; this.glowTo = this.glowK = 0; this.dim = this.dimTo = 1; this.lift = this.liftTo = 0; this.glow.visible = false; this.mat.color.setScalar(BASE); this.mat.emissiveIntensity = 0; this.held = false; this.s.scale = 1; this.moveId++; }
   tick(dt, time) {
     if (!this.mesh.visible) return;
     const k = 1 - Math.exp(-10 * dt);

@@ -39,6 +39,8 @@ stage.fovHeld = true;
 const cards = new CardSet(stage.scene, quality), chips = new Chips(stage.scene), fx = new FX(stage.scene, quality), snd = new Sound(), ui = new UI();
 ui.onSound = k => snd[k] && snd[k]();
 stage.onFirework = () => snd.boom(0);
+ui.cardSource = id => cards.faceImage(id, 150);
+ui.onCard = id => { if (picker && picker.ids.includes(id)) picker.pick(id); };
 
 const POT = V(0, 0, -0.04), SHOE = V(0.47, 0.075, -0.45);
 let T = null;        // 지금 앉은 테이블
@@ -46,6 +48,7 @@ let R = null;        // 지금 판의 화면 상태
 let seated = [null, null, null, null];
 let picker = null;   // 카드 고르기
 let portrait = false, viewShift = 0;
+const view = { z: 1, ox: 0, oy: 0 }; // 두 손가락으로 키운 화면: 배율과, 보이는 네모의 왼쪽 위
 let baseSpeed = +qs.get('speed') || save.opts.speed || 1;
 
 /* ---------- 카메라 ---------- */
@@ -82,17 +85,32 @@ function layoutCamera() {
   stage.setSize();
   const h = stage.height, a = stage.aspect;
   portrait = a < 0.85;
-  const topPx = 60, botPx = a < 1 ? 200 : 112;
+  const topPx = 60, botPx = a < 1 ? Math.round((stage.width - 44) * 0.2) + 122 : 112; // 세로 화면: 내 카드 띠 + 족보 줄 + 단추 한 줄
   const top = 1 - (2 * topPx) / h, bot = -1 + (2 * botPx) / h;
   viewShift = Math.round(((top + bot) / 2) * h / 2);
   solveHome(a, (top - bot) / 2);
-  applyViewOffset();
+  clampView(); applyViewOffset();
 }
+/* 화면의 일부만 크게 그린다. 사진을 확대하듯 움직이므로 이름표와 말풍선도 그대로 따라온다 */
 function applyViewOffset() {
-  const c = stage.camera;
-  if (T) c.setViewOffset(stage.width, stage.height, 0, viewShift, stage.width, stage.height); else c.clearViewOffset();
+  const c = stage.camera, W = stage.width, H = stage.height;
+  if (T) c.setViewOffset(W, H, view.ox, view.oy + viewShift, W / view.z, H / view.z); else c.clearViewOffset();
   c.updateProjectionMatrix();
 }
+function clampView() {
+  const W = stage.width, H = stage.height;
+  view.z = clamp(view.z, 1, 3);
+  view.ox = clamp(view.ox, 0, W - W / view.z); view.oy = clamp(view.oy, 0, H - H / view.z);
+  $('btn-zoom').hidden = !(T && view.z > 1.02);
+}
+/* 화면의 (mx, my)에 있던 곳이 배율 z로 (mx2, my2)에 오게 한다 */
+function zoomAt(mx, my, z, mx2 = mx, my2 = my) {
+  const fx0 = view.ox + mx / view.z, fy0 = view.oy + my / view.z;
+  view.z = clamp(z, 1, 3);
+  view.ox = fx0 - mx2 / view.z; view.oy = fy0 - my2 / view.z;
+  clampView(); applyViewOffset();
+}
+function resetView() { view.z = 1; view.ox = view.oy = 0; clampView(); applyViewOffset(); }
 
 const headOf = s => { const p = seatPos(s), f = seatFwd(s); return V(p.x + f.x * 0.06, 0.7, p.z + f.z * 0.06); };
 
@@ -139,8 +157,9 @@ function toScreen(v) {
 }
 
 /* ---------- 자리 위의 위치들 ---------- */
-const stackPos = s => (s === 0 ? seatSpot(0, portrait ? 0.15 : 0.13, portrait ? 0.3 : 0.4) : seatSpot(s, 0.14, -0.22));
-const betPos = s => (s === 0 ? seatSpot(0, 0.5, 0) : seatSpot(s, 0.55, 0.02));
+const myScale = () => (portrait ? 1.5 : 1.2); // 내 카드는 크게 놓는다. 세로 화면에서 넉 장이 한 줄에 들어가는 한도가 1.5배쯤이다
+const stackPos = s => (s === 0 ? (portrait ? seatSpot(0, 0.56, 0.4) : seatSpot(0, 0.14, 0.45)) : seatSpot(s, 0.14, -0.22));
+const betPos = s => (s === 0 ? (portrait ? seatSpot(0, 0.56, -0.38) : seatSpot(0, 0.56, 0)) : seatSpot(s, 0.55, 0.02)); // 세로 화면: 가운데는 판돈 글자 자리라 왼쪽에 건다
 const stackTop = s => stackPos(s).setY(0.05);
 
 function oppOpen(s, k, n) {
@@ -155,8 +174,14 @@ function oppHidden(s, k) {
   return { pos: seatSpot(s, 0.12, 0.15 + k * 0.03, 0.002 + k * 0.0014), yaw: Math.atan2(f.x, f.z) + Math.PI + (k - 1) * 0.1, tilt: 0, flip: Math.PI };
 }
 function myTilt(z, y) { return clamp(Math.PI / 2 - Math.atan2(cam.home.pos.y - y, cam.home.pos.z - z), 0.55, 1.02); }
-function myHidden(k, n) { const p = seatSpot(0, 0.1, (k - (n - 1) / 2) * 0.097, 0.05); return { pos: p, yaw: 0, tilt: myTilt(p.z, p.y), flip: 0 }; }
-function myOpen(k, n) { const sp = n > 5 ? 0.075 : 0.098, p = seatSpot(0, 0.28, (k - (n - 1) / 2) * sp, 0.022 + k * 0.0004); return { pos: p, yaw: 0, tilt: 0.32, flip: 0 }; }
+function myHidden(k, n) {
+  const S = myScale(), fwd = 0.018 + 0.048 * S, tilt = myTilt(seatSpot(0, fwd).z, 0.06);
+  return { pos: seatSpot(0, fwd, (k - (n - 1) / 2) * 0.097 * S, 0.005 + Math.sin(tilt) * 0.062 * S), yaw: 0, tilt, flip: 0, scale: S };
+}
+function myOpen(k, n) {
+  const S = myScale();
+  return { pos: seatSpot(0, 0.2 + 0.15 * S, (k - (n - 1) / 2) * 0.098 * S, 0.004 + Math.sin(0.32) * 0.062 * S + k * 0.0004), yaw: 0, tilt: 0.32, flip: 0, scale: S };
+}
 const poseHidden = (s, k, n) => (s === 0 ? myHidden(k, n) : oppHidden(s, k));
 const poseOpen = (s, k, n) => (s === 0 ? myOpen(k, n) : oppOpen(s, k, n));
 
@@ -172,7 +197,7 @@ function dealOne(id, pose) {
   snd.card();
   return c.move(pose, 0.36, { arc: 0.1 });
 }
-function muckPose() { const n = R.muck++; return { pos: V(0.33 + rand(-0.03, 0.03), 0.003 + n * 0.0013, -0.33 + rand(-0.03, 0.03)), yaw: rand(TAU), tilt: 0, flip: Math.PI }; }
+function muckPose() { const n = R.muck++; return { pos: V(0.33 + rand(-0.03, 0.03), 0.003 + n * 0.0013, -0.33 + rand(-0.03, 0.03)), yaw: rand(TAU), tilt: 0, flip: Math.PI, scale: 1 }; }
 
 /* ---------- 인물 ---------- */
 function seatCast(ids) {
@@ -301,12 +326,13 @@ function partialName(ids) {
   return rankStr(g[0][0]) + ' 탑';
 }
 function updateMyHand() {
-  if (!R || R.folded[0]) { ui.setMyHand(R && R.folded[0] ? '다이' : ''); return; }
+  if (!R || R.folded[0]) { ui.setMyHand(R && R.folded[0] ? '다이' : ''); ui.setMyCards([], []); return; }
   const ids = [...R.hid[0], ...R.open[0]];
+  ui.setMyCards(R.hid[0], R.open[0], !!picker);
   if (R.open[0].length === 0) { ui.setMyHand(''); return; }
   let html = ids.length >= 5 ? evalHigh(ids).name : partialName(ids);
   if (T.mode === 'hilo' && ids.length >= 5) html += `<em>로우 ${evalLow(ids).name}</em>`;
-  ui.setMyHand(html, R.hid[0], R.open[0]);
+  ui.setMyHand(html);
 }
 function updatePlates() {
   for (let s = 1; s <= 3; s++) { const p = T.game.players[s]; ui.setPlate(s, { chips: p.chips, open: R && !R.shown ? R.open[s] : undefined }); }
@@ -326,24 +352,24 @@ function chooseStart(ids) {
     let discard = null, open = null;
     const refresh = () => {
       for (const id of ids) { const c = cards.get(id); c.setDim(id === discard); c.setLift(id === open ? 0.03 : id === discard ? -0.014 : 0); c.setGlow(id === open); }
-      R.tags = { discard, open };
+      R.tags = { discard, open }; ui.markMyCards({ discard, open });
       if (discard == null) { ui.clearActions(); ui.prompt('버릴 카드를 고르세요'); }
-      else if (open == null) { ui.clearActions(); ui.prompt('상대에게 펼쳐 보일 카드를 고르세요'); }
+      else if (open == null) { ui.clearActions(); ui.prompt('펼쳐 보일 카드를 고르세요'); }
       else {
         ui.prompt(null);
         ui.askChoice([{ id: 'redo', label: '다시 고르기', cls: 'die' }, { id: 'ok', label: '확인', cls: 'up', key: 'enter' }]).then(v => {
-          if (v === 'ok') { picker = null; R.tags = null; ui.clearTags(); res({ discard, open }); } else { discard = open = null; refresh(); }
+          if (v === 'ok') { picker = null; R.tags = null; ui.clearTags(); ui.markMyCards(); res({ discard, open }); } else { discard = open = null; refresh(); }
         });
       }
     };
     picker = { ids, pick: id => { snd.click(); if (id === discard) discard = open = null; else if (discard == null) discard = id; else open = id === open ? null : id; refresh(); } };
-    ui.setWait(''); refresh();
+    ui.setWait(''); updateMyHand(); refresh();
   });
 }
 async function chooseDeclare(ids) {
   if (AUTO) { await wait(0.4); return AI.decideDeclare(T.game.aiCtx(T.game.players[0]), { skill: 0.7 }).pick; }
   camTo('home'); snd.turn(); ui.setWait('');
-  ui.prompt('하이, 로우, 스윙 가운데 하나를 선언하세요');
+  ui.prompt('하이·로우·스윙을 선언하세요');
   const v = await ui.askDeclare({ high: evalHigh(ids).name, low: evalLow(ids).name });
   ui.prompt(null); ui.setWait('다른 사람의 선언을 기다립니다');
   return v;
@@ -371,7 +397,7 @@ const H = {
     camTo('home');
     ui.setWhere(`${T.idx + 1}번 테이블 · ${T.def.name}`, `${d.handNo}번째 판 · ${MODE_NAME[T.mode]}`);
     ui.setMyHand(''); ui.setWait('카드를 돌리는 중입니다');
-    ui.setPot(0); chips.remove('pot');
+    ui.setPot(0, false, 0); chips.remove('pot'); ui.setMyCards([], []);
     setStacks(); updatePlates();
     if (d.handNo > 1) say(pick([1, 2, 3]), 'deal', { p: 0.3 });
     await wait(0.25);
@@ -476,7 +502,7 @@ const H = {
       await chips.fly(stackTop(s), to, d.cost, { dur: 0.42, spread: 0.035, onLand: i => { if (i === 0) fx.spark(to.clone().setY(0.03)); } });
       R.bet[s] = d.roundBet;
       chips.setPile('b' + s, d.roundBet, to, 'bet', seatFwd(s));
-      ui.setPot(d.pot, true);
+      ui.setPot(d.pot, true, g.curBet);
       if (d.raised) R.lastRaiser = s;
       if (d.allIn) {
         ui.banner('올인!', human ? '모든 칩을 걸었습니다' : ch.def.name, { dur: 1.5 });
@@ -499,7 +525,7 @@ const H = {
     const jobs = [];
     for (let s = 0; s <= 3; s++) if (R.bet[s] > 0) { chips.remove('b' + s); jobs.push(chips.fly(betPos(s).setY(0.02), POT, R.bet[s], { dur: 0.42, spread: 0.07 })); R.bet[s] = 0; }
     if (jobs.length) { snd.chips(8, 0.12, 0.4); await Promise.all(jobs); }
-    chips.setPile('pot', d.pot, POT, 'pot'); ui.setPot(d.pot);
+    chips.setPile('pot', d.pot, POT, 'pot'); ui.setPot(d.pot, false, 0);
     ui.clearBadges();
     for (let s = 0; s <= 3; s++) if (R.folded[s]) ui.badge(s, '다이', 'die', 0);
     await wait(0.15);
@@ -562,6 +588,7 @@ const H = {
     for (const s of res.shown) {
       const all = [...R.hid[s], ...R.open[s]];
       for (const id of all) { const c = cards.get(id); c.setGlow(lit.has(id)); c.setDim(!lit.has(id)); if (lit.has(id)) c.setLift(0.012); }
+      if (s === 0) ui.markMyCards({ lit });
       if (s !== 0) {
         const five = mode === 'hilo' && res.declares[s] === 'low' ? res.lo.get(s).five : res.hi.get(s).five;
         ui.setPlate(s, { open: five.map(id => ({ id, cls: win.has(s) ? 'hit' : 'dim' })) });
@@ -595,7 +622,7 @@ const H = {
     }
     await wait(fast() ? 0.4 : 1.5);
     for (const c of cards.cards.values()) if (c.mesh.visible) { c.setGlow(false); c.setLift(0); }
-    await Promise.all([...cards.cards.values()].filter(c => c.mesh.visible).map((c, i) => wait(i * 0.012).then(() => c.move({ pos: SHOE, yaw: -0.75, tilt: 0, flip: Math.PI }, 0.3, { arc: 0.04 }))));
+    await Promise.all([...cards.cards.values()].filter(c => c.mesh.visible).map((c, i) => wait(i * 0.012).then(() => c.move({ pos: SHOE, yaw: -0.75, tilt: 0, flip: Math.PI, scale: 1 }, 0.3, { arc: 0.04 }))));
     cards.hideAll(); snd.card();
     ui.clearBadges();
     for (let s = 0; s <= 3; s++) ui.setPlate(s, { open: [], hand: '', out: false, boss: false });
@@ -632,7 +659,7 @@ async function payout(res, win, shownMe, byFold = false) {
     stage.setMood('normal'); snd.chips(6, 0, 0.4);
   }
   // 칩이 흘러간다
-  chips.remove('pot'); ui.setPot(0);
+  chips.remove('pot'); ui.setPot(0, false, 0);
   for (let s = 0; s <= 3; s++) if (R.bet[s] > 0) { chips.remove('b' + s); R.bet[s] = 0; }
   const jobs = [];
   for (const [s, w] of win) {
@@ -668,9 +695,10 @@ async function payout(res, win, shownMe, byFold = false) {
 /* ---------- 테이블 ---------- */
 function teardown() {
   if (T) T.alive = false;
-  T = null; R = null; picker = null;
+  T = null; R = null; picker = null; view.z = 1; view.ox = view.oy = 0;
   clock.waits.length = 0; clock.tweens.length = 0; clock.scale = 1;
   cards.hideAll(); chips.clear(); fx.clear(); snd.hush();
+  ui.setMyCards([], []); $('btn-zoom').hidden = true;
   ui.clearBubbles(); ui.clearTags(); ui.clearBadges(); ui.clearActions(); ui.prompt(null);
   cam.holdUntil = 0;
 }
@@ -684,11 +712,12 @@ async function startTable(mode, idx) {
   seatCast(def.cast);
   const game = new Game({ mode, ante: def.ante, seats: [{ name: '나', chips: start, human: true }, ...def.cast.map(id => ({ name: CAST[id].name, chips: start, brain: { ...CAST[id].play, tilt: 0 } }))] });
   T = { mode, idx, def, game, start, goal, alive: true, stareAt: [], stats: { hands: 0, won: 0, bestPot: 0, best: null } };
+  view.z = 1; view.ox = view.oy = 0;
   layoutCamera();
   chips.setUnit(def.ante);
   ui.makePlates([{ seat: 0, me: true }, ...def.cast.map((id, i) => ({ seat: i + 1, name: CAST[id].name }))]);
   ui.setWhere(`${idx + 1}번 테이블 · ${def.name}`, MODE_NAME[mode]);
-  ui.setGoal(start, goal); ui.setPot(0); ui.setMe(start); ui.setMyHand(''); ui.setWait('');
+  ui.setGoal(start, goal); ui.setPot(0, false, 0); ui.setMe(start); ui.setMyHand(''); ui.setMyCards([], []); ui.setWait('');
   setStacks(); updatePlates();
   ui.showTitle(false); ui.showHud(true);
   cam.mode = 'home'; cam.snap = true;
@@ -700,6 +729,7 @@ async function startTable(mode, idx) {
   const g = pick([1, 2, 3]);
   seated[g].setMood('happy', 0.7, 2.2); seated[g].gesture('wave');
   say(g, 'greet');
+  if (coarse && !save.tipZoom) { save.tipZoom = 1; persist(); wait(2.6).then(() => ui.toast('두 손가락을 벌리면 화면이 커집니다', 3.2)); }
   await wait(1.9);
   runTable(T);
 }
@@ -824,17 +854,55 @@ function pointerSeat(e, list, radius) {
   for (const it of list) { const p = toScreen(it.pos); if (!p.ok) continue; const d = Math.hypot(p.x - e.clientX, p.y - e.clientY); if (d < bd) { bd = d; best = it.key; } }
   return best;
 }
-const pxPerM = dist => stage.height / (2 * dist * Math.tan((stage.camera.fov * Math.PI) / 360));
-$('stage').addEventListener('pointerdown', e => {
+const pxPerM = dist => (stage.height * view.z) / (2 * dist * Math.tan((stage.camera.fov * Math.PI) / 360));
+function tapAt(e) {
   if (!T) return;
   if (picker) {
-    const id = pointerSeat(e, picker.ids.map(id => ({ key: id, pos: cards.get(id).mesh.position })), Math.max(30, pxPerM(1.3) * 0.062));
+    const id = pointerSeat(e, picker.ids.map(id => ({ key: id, pos: cards.get(id).mesh.position })), Math.max(30, pxPerM(1.3) * 0.062 * myScale()));
     if (id != null) picker.pick(id);
     return;
   }
+  if (view.z > 1.01) return; // 키운 화면에서는 이미 가까이 보고 있으니 얼굴 살피기를 켜지 않는다
   const s = pointerSeat(e, [1, 2, 3].map(k => ({ key: k, pos: headOf(k) })), Math.max(34, pxPerM(cam.pos.distanceTo(headOf(2))) * 0.2));
   if (s) stare(s);
+}
+/* 한 손가락: 살짝 누르면 고르기·살피기, 키운 화면에서는 끌어서 옮기기. 두 손가락: 벌려서 키우기 */
+const ptrs = new Map();
+let pinch = null;
+const canvas = $('stage');
+canvas.addEventListener('pointerdown', e => {
+  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t: performance.now(), used: false });
+  try { canvas.setPointerCapture(e.pointerId); } catch { /* 흉내 낸 손길은 붙잡을 수 없다 */ }
+  if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 }; a.used = b.used = true; }
 });
+canvas.addEventListener('pointermove', e => {
+  const p = ptrs.get(e.pointerId);
+  if (!p) return;
+  const px = p.x, py = p.y;
+  p.x = e.clientX; p.y = e.clientY;
+  if (!T) return;
+  if (ptrs.size >= 2 && pinch) {
+    const [a, b] = [...ptrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    if (pinch.d > 10) zoomAt(pinch.mx, pinch.my, view.z * (d / pinch.d), mx, my);
+    pinch.d = d; pinch.mx = mx; pinch.my = my;
+  } else if (view.z > 1.01) {
+    if (!p.used && Math.hypot(p.x - p.x0, p.y - p.y0) > 8) p.used = true;
+    if (p.used) { view.ox -= (p.x - px) / view.z; view.oy -= (p.y - py) / view.z; clampView(); applyViewOffset(); }
+  }
+});
+const pointerEnd = e => {
+  const p = ptrs.get(e.pointerId);
+  if (!p) return;
+  ptrs.delete(e.pointerId);
+  if (ptrs.size < 2) pinch = null;
+  if (e.type === 'pointerup' && !p.used && Math.hypot(e.clientX - p.x0, e.clientY - p.y0) < 10 && performance.now() - p.t < 700) tapAt(e);
+};
+canvas.addEventListener('pointerup', pointerEnd);
+canvas.addEventListener('pointercancel', pointerEnd);
+canvas.addEventListener('wheel', e => { if (!T) return; e.preventDefault(); zoomAt(e.clientX, e.clientY, view.z * Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
+canvas.addEventListener('gesturestart', e => e.preventDefault()); // 아이폰이 화면 전체를 키우지 않게
+canvas.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+$('btn-zoom').onclick = () => { snd.click(); resetView(); };
 
 /* ---------- 매 프레임 ---------- */
 function placeHud() {
@@ -844,13 +912,14 @@ function placeHud() {
     ui.placePlate(s, a.x, a.y, a.ok); ui.placeBadge(s, b.x, b.y, b.ok);
     const top = toScreen(V(head.x, head.y + 0.17, head.z)); ui.placeBubble(s, top.x, top.y);
   }
-  const mb = toScreen(seatSpot(0, 0.34, 0, 0.12)); ui.placeBadge(0, mb.x, Math.min(mb.y, stage.height - (portrait ? 250 : 150)), mb.ok);
-  const pp = toScreen(V(POT.x, 0.01, POT.z + 0.3)); ui.placePot(pp.x, pp.y, pp.ok);
+  const mb = portrait ? toScreen(betPos(0)) : toScreen(betPos(0).setY(0.1)); // 세로 화면: 건 칩 바로 아래. 위쪽은 판돈 글자 자리다
+  ui.placeBadge(0, mb.x, Math.min(mb.y + (portrait ? 30 * view.z : 0), stage.height - (portrait ? 250 : 150)), mb.ok);
+  const pp = toScreen(V(POT.x, 0.01, POT.z + 0.27)); ui.placePot(pp.x, pp.y, pp.ok);
   if (R && R.tags) {
     for (const [key, label, cls] of [['discard', '버림', 'drop'], ['open', '펼침', '']]) {
       const id = R.tags[key];
       if (id == null) { ui.tag(key, null); continue; }
-      const c = cards.get(id), p = toScreen(V(c.s.x, c.s.y + 0.085, c.s.z)); ui.tag(key, label, p.x, p.y, cls);
+      const c = cards.get(id), p = toScreen(V(c.s.x, c.s.y + 0.062 * c.s.scale + 0.025, c.s.z)); ui.tag(key, label, p.x, p.y, cls);
     }
   }
   // 오래 기다리게 하면 한마디 듣는다
@@ -866,7 +935,7 @@ function frame(now) {
   const cdt = Math.min(dt, 0.1);
   for (let s = 1; s <= 3; s++) { const c = seated[s]; if (c) { c.gazeTarget.copy(stage.camera.position); c.update(cdt); } }
   if (!paused) lifeTick();
-  cards.tick(dtReal, stage.time); chips.tick(); fx.update(paused ? 0 : dtReal, stage.time, stage.camera, stage.height * stage.renderer.getPixelRatio());
+  cards.tick(dtReal, stage.time); chips.tick(); fx.update(paused ? 0 : dtReal, stage.time, stage.camera, stage.height * stage.renderer.getPixelRatio() * view.z);
   stage.update(dtReal);
   stage.render();
   placeHud();
@@ -886,7 +955,7 @@ addEventListener('resize', () => { layoutCamera(); if (T && R) for (let s = 0; s
 const M7 = (window.M7 = {
   ready: false, stage, cards, chips, fx, snd, ui, cam, save, clock, THREE,
   get T() { return T; }, get R() { return R; }, get seated() { return seated; },
-  startTable, toTitle, camTo, stare,
+  startTable, toTitle, camTo, stare, view, zoomAt, resetView,
   state() {
     const g = T && T.game;
     return { screen: !T ? 'title' : !$('sheet-result').hidden ? 'result' : 'table', mode: T && T.mode, table: T ? T.idx + 1 : 0, hand: g ? g.handNo : 0, street: g ? g.street : 0, pot: g ? g.pot : 0, chips: g ? g.players.map(p => p.chips) : [], phase: R ? R.phase : '', buttons: [...$('actions').children].map(b => b.textContent), picking: !!picker };

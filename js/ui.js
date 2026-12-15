@@ -1,6 +1,6 @@
 /* 화면 위의 글자와 단추: 이름표, 말풍선, 행동 단추, 알림, 덧창 */
 import { fmt } from './util.js';
-import { rankOf, suitOf, SUIT_CHAR, rankStr, isRed, CAT_NAME } from './rules.js';
+import { rankOf, suitOf, SUIT_CHAR, rankStr, isRed, cardStr } from './rules.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
@@ -31,6 +31,8 @@ export class UI {
   constructor() {
     this.plates = new Map(); this.bubbles = new Map(); this.tags = new Map();
     this.pending = null; this.onSound = () => {};
+    this.cardSource = null; this.onCard = null; this.faces = new Map(); this.cardsKey = '';
+    $('me-cards').addEventListener('click', e => { const b = e.target.closest('.mc'); if (b && this.onCard) this.onCard(+b.dataset.id); });
     $('rank-list').innerHTML = RANK_EXAMPLES.map(([n, cs]) => `<li><b>${n}</b><span>${cs.map(c => mini(c)).join('')}</span></li>`).join('');
     document.addEventListener('click', e => {
       const b = e.target.closest('[data-close]');
@@ -41,7 +43,6 @@ export class UI {
       const b = [...$('actions').children].find(x => x.dataset.key === e.key.toLowerCase());
       if (b) b.click();
     });
-    void CAT_NAME;
   }
 
   /* ---------- 이름표 ---------- */
@@ -122,16 +123,40 @@ export class UI {
   showHud(on) { $('hud-top').hidden = !on; $('hud-bottom').hidden = !on; $('pot').hidden = !on; if (!on) { this.prompt(null); this.clearActions(); } }
   setWhere(a, b) { $('where-table').textContent = a; $('where-sub').textContent = b; }
   setGoal(cur, goal) { $('goal-bar').firstElementChild.style.width = Math.max(0, Math.min(100, (cur / goal) * 100)) + '%'; $('goal-text').textContent = `목표 ${fmt(goal)}까지 ${fmt(Math.max(0, goal - cur))}`; }
-  setPot(n, bump = false) {
+  /* 판돈과, 이번 베팅 바퀴에서 맞춰야 하는 금액(bet). bet을 주지 않으면 그대로 둔다 */
+  setPot(n, bump = false, bet) {
     $('pot-num').textContent = fmt(n); $('pot').style.opacity = n > 0 ? 1 : 0;
+    if (bet !== undefined) { $('pot-bet').hidden = !(bet > 0); $('pot-bet-num').textContent = fmt(bet); }
     if (bump) { const p = $('pot'); p.classList.remove('bump'); void p.offsetWidth; p.classList.add('bump'); }
   }
-  placePot(x, y, show) { const p = $('pot'); p.style.left = Math.round(x) + 'px'; p.style.top = Math.round(y) + 'px'; p.style.visibility = show ? '' : 'hidden'; }
+  /* 판돈 글자: 화면 옆으로 잘리거나 아래 띠에 묻히지 않게 안쪽으로 당긴다 */
+  placePot(x, y, show) {
+    const p = $('pot'), hw = p.offsetWidth / 2 + 8, floor = innerHeight - $('hud-bottom').offsetHeight + 20 - p.offsetHeight / 2;
+    x = Math.max(hw, Math.min(innerWidth - hw, x)); y = Math.min(y, floor);
+    p.style.left = Math.round(x) + 'px'; p.style.top = Math.round(y) + 'px'; p.style.visibility = show ? '' : 'hidden';
+  }
   setMe(chips) { $('me-chips-num').textContent = fmt(chips); }
-  /* 내 패: 덮은 카드(나만 보는 카드)와 펼친 카드를 작은 그림으로, 그 옆에 지금 족보 */
-  setMyHand(html, hid = [], open = []) {
-    const cardsHtml = hid.length + open.length ? `<span class="mine">${hid.map(c => mini(c, 'hid')).join('')}${open.map(c => mini(c)).join('')}</span>` : '';
-    $('me-hand').innerHTML = cardsHtml + `<span class="nm">${html || ''}</span>`;
+  setMyHand(html) { $('me-hand').innerHTML = html || ''; }
+  /* 내 카드 띠: 덮은 카드(나만 보는 카드) 다음에 펼친 카드. pick이면 눌러서 고를 수 있게 조금 크게 */
+  setMyCards(hid = [], open = [], pick = false) {
+    const box = $('me-cards'), ids = [...hid, ...open], key = ids.join(',') + '|' + hid.length + '|' + pick;
+    if (key === this.cardsKey) return;
+    this.cardsKey = key; box.classList.toggle('pick', pick); box.innerHTML = '';
+    ids.forEach((id, i) => {
+      if (!this.faces.has(id)) this.faces.set(id, this.cardSource(id).toDataURL('image/png'));
+      const d = el('button', 'mc' + (i < hid.length ? ' hid' : '')); d.type = 'button'; d.dataset.id = id;
+      d.style.backgroundImage = `url(${this.faces.get(id)})`; d.setAttribute('aria-label', cardStr(id));
+      box.appendChild(d);
+    });
+  }
+  /* 카드 띠 위의 표시: 버릴 카드, 펼칠 카드, 승부에서 쓰인 다섯 장(lit) */
+  markMyCards({ discard = null, open = null, lit = null } = {}) {
+    for (const d of $('me-cards').children) {
+      const id = +d.dataset.id;
+      d.classList.toggle('drop', id === discard); d.classList.toggle('show', id === open);
+      d.classList.toggle('lit', !!lit && lit.has(id)); d.classList.toggle('dim', !!lit && !lit.has(id));
+      d.innerHTML = id === discard ? '<i>버림</i>' : id === open ? '<i>펼침</i>' : '';
+    }
   }
   setWait(text) { $('actions').dataset.wait = text || ''; }
   prompt(text) { const p = $('prompt'); p.hidden = !text; if (text) p.textContent = text; }
