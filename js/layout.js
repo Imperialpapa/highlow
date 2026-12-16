@@ -6,11 +6,10 @@ export const RAIL_R = 1.02;      // 팔걸이 가운데
 export const RAIL_OUT = 1.1;     // 팔걸이 바깥
 export const FLOOR_Y = -0.76;
 export const SEAT_R = 1.33;      // 상대 몸통 중심까지
-export const SEATS = 4;          // 0 = 나, 1 = 왼쪽, 2 = 가운데, 3 = 오른쪽
-const ANG = [180, -38, 0, 38];   // 맞은편(-Z)에서 잰 각도
+let ANG = [180, -38, 0, 38];     // 자리마다 맞은편(-Z)에서 잰 각도. 0 = 나, 1번부터 왼쪽에서 오른쪽으로
 
-/* 세로 화면에서는 세 사람을 더 모아 앉힌다 */
-export function setSpread(deg) { ANG[1] = -deg; ANG[3] = deg; }
+/* n명이 앉고, 상대끼리는 deg도씩 벌어진다. 세로 화면에서는 더 모아 앉힌다 */
+export function setSeats(n, deg) { ANG = [180]; for (let i = 1; i < n; i++) ANG.push((i - n / 2) * deg); }
 
 export const CARD_W = 0.088, CARD_H = 0.124, CARD_T = 0.0012;
 export const CHIP_R = 0.029, CHIP_T = 0.0054;

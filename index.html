@@ -30,6 +30,7 @@
     <div id="goal-bar"><i></i></div>
     <span id="goal-text"></span>
   </div>
+  <button id="btn-invite" type="button" hidden><b>초대하기</b><small id="invite-count"></small></button>
 </header>
 <div id="pot" hidden><span class="seg"><small>판돈</small><b id="pot-num">0</b></span><span class="seg bet" id="pot-bet" hidden><small>이번 베팅</small><b id="pot-bet-num">0</b></span></div>
 <button id="btn-zoom" type="button" hidden>원래 크기로</button>
@@ -43,6 +44,7 @@
     <span id="me-hand"></span><span id="prompt" hidden></span>
     <span id="me-chips"><small>내 칩</small><b id="me-chips-num">0</b></span>
   </div>
+  <div id="my-clock" aria-hidden="true"><i></i></div>
   <div id="actions"></div>
 </footer>
 <div id="toast" role="status"></div>
@@ -57,6 +59,7 @@
   <nav id="title-nav">
     <button id="go-seven" class="big" type="button"><b>세븐 포커</b><small id="prog-seven"></small></button>
     <button id="go-hilo" class="big" type="button"><b>하이로우</b><small id="prog-hilo"></small></button>
+    <button id="go-room" class="big" type="button" hidden><b>함께하기</b><small>초대 링크로 여섯 명까지</small></button>
     <div class="row">
       <button id="go-rules" class="plain" type="button">족보와 규칙</button>
       <button id="go-options" class="plain" type="button">소리와 화질</button>
@@ -70,6 +73,24 @@
   <div class="panel wide">
     <header><h2 id="tables-title">세븐 포커</h2><button class="x" data-close type="button" aria-label="닫기">×</button></header>
     <ol id="table-list"></ol>
+  </div>
+</section>
+
+<!-- 함께하는 방: 만들기와 들어가기 -->
+<section id="sheet-room" class="sheet" hidden>
+  <div class="panel">
+    <header><h2 id="room-title">함께하기</h2><button class="x" data-close type="button" aria-label="닫기">×</button></header>
+    <p id="room-text"></p>
+    <label class="field"><span>닉네임</span><input id="room-name" type="text" maxlength="10" autocomplete="nickname" enterkeyhint="go" placeholder="열 글자까지"></label>
+    <div id="room-mode" class="row choice" role="radiogroup" aria-label="게임 고르기">
+      <button type="button" role="radio" aria-checked="true" data-mode="seven">세븐 포커</button>
+      <button type="button" role="radio" aria-checked="false" data-mode="hilo">하이로우</button>
+    </div>
+    <p id="room-error" role="alert" hidden></p>
+    <div class="col">
+      <button id="room-go" class="big" type="button"></button>
+      <button id="room-new" class="plain" type="button" hidden>새 방 만들기</button>
+    </div>
   </div>
 </section>
 
@@ -91,7 +112,7 @@
 <!-- 메뉴 -->
 <section id="sheet-menu" class="sheet" hidden>
   <div class="panel">
-    <header><h2>잠깐 멈춤</h2><button class="x" data-close type="button" aria-label="닫기">×</button></header>
+    <header><h2 id="menu-title">잠깐 멈춤</h2><button class="x" data-close type="button" aria-label="닫기">×</button></header>
     <div class="opts">
       <label><span>음악</span><input id="opt-music" type="range" min="0" max="100" step="5"></label>
       <label><span>효과음</span><input id="opt-sfx" type="range" min="0" max="100" step="5"></label>
@@ -125,6 +146,12 @@
         <li>펼친 패가 가장 높은 사람(보스)이 먼저 베팅합니다.</li>
         <li>일곱 장 가운데 다섯 장으로 족보를 만들어 겨룹니다.</li>
       </ol>
+      <h3>함께하기</h3>
+      <ul class="steps">
+        <li>방을 만들고 초대 링크를 보내면 여섯 명까지 한 테이블에 앉습니다. 빈자리는 AI가 채우고, 판이 도는 중에 들어오면 다음 판부터 앉습니다.</li>
+        <li>한 번 고르는 시간은 <b>20초</b>입니다. 지나면 낼 돈이 없을 때는 체크, 있을 때는 다이로 넘어갑니다. 두 번 잇달아 지나면 돌아올 때까지 AI가 대신 둡니다.</li>
+        <li>연결이 끊겨도 자리와 칩을 3분 동안 맡아 둡니다. 칩이 떨어지면 다음 판에 다시 채워 줍니다.</li>
+      </ul>
       <h3>베팅</h3>
       <dl class="terms">
         <dt>다이</dt><dd>이번 판을 포기합니다.</dd>

@@ -72,8 +72,10 @@ export async function startBrowser(outDir, extra = []) {
   };
 }
 
-export async function newTab(br, { width = 1280, height = 800, mobile = false, dpr = 1, url }) {
-  const { targetId } = await br.send('Target.createTarget', { url: 'about:blank' });
+/* alone이면 저장소를 따로 쓰는 새 창으로 연다 (서로 다른 사람처럼) */
+export async function newTab(br, { width = 1280, height = 800, mobile = false, dpr = 1, url, alone = false }) {
+  const ctx = alone ? await br.send('Target.createBrowserContext') : {};
+  const { targetId } = await br.send('Target.createTarget', { url: 'about:blank', ...ctx, ...(alone ? { newWindow: true } : {}) });
   const { sessionId } = await br.send('Target.attachToTarget', { targetId, flatten: true });
   const s = (m, p) => br.send(m, p, sessionId);
   const logs = [];

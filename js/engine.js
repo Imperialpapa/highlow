@@ -138,14 +138,14 @@ export class Game {
     while (guard++ < 200) {
       const p = P[i];
       if (this.canAct(p) && (!p.acted || p.roundBet < this.curBet)) {
-        const legal = this.legal(p), toCall = Math.max(0, this.curBet - p.roundBet);
+        const legal = this.legal(p), toCall = Math.max(0, this.curBet - p.roundBet), human = p.human; // 함께하는 방에서는 차례 도중에 사람과 AI가 바뀔 수 있다
         let pick, mind = null;
-        if (!p.human) {
+        if (!human) {
           const ctx = { ...this.aiCtx(p), legal };
           const d = AI.decide(ctx, p.brain, this.rng); pick = d.kind; mind = d.mind;
         }
         await io.on('turn', { seat: p.seat, legal, toCall, pot: this.pot, street, mind, plan: pick });
-        if (p.human) pick = (await io.choose(p.seat, 'bet', { legal, toCall, pot: this.pot, street })).kind;
+        if (human) pick = (await io.choose(p.seat, 'bet', { legal, toCall, pot: this.pot, street })).kind;
         const act = legal.find(a => a.kind === pick) || legal.find(a => a.kind === 'check') || legal.find(a => a.kind === 'call') || legal[0];
         const before = this.curBet;
         if (act.kind === 'die') p.folded = true;

@@ -813,7 +813,7 @@ export class Character {
     if (m === 'cards') return this.root.localToWorld(V(0.02, 0.0, 0.52));
     if (m === 'chips') return this.root.localToWorld(V(-0.2, 0.0, 0.5));
     if (m === 'pot') return V(0, 0.02, 0);
-    if (m === 'away') return this.root.localToWorld(V(this.seat === 3 ? -0.9 : 0.9, 0.75, 0.9));
+    if (m === 'away') return this.root.localToWorld(V(this.root.position.x > 0.3 ? -0.9 : 0.9, 0.75, 0.9));
     if (m === 'down') return this.root.localToWorld(V(0, 0.2, 0.5));
     if (m === 'up') return this.root.localToWorld(V(0.3, 1.5, 1.2));
     return this.gazeTarget; // 나(카메라)

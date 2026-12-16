@@ -193,7 +193,7 @@ function glowTexture() {
 export class Card {
   constructor(id, set) {
     this.id = id; // 0..51: 무늬(0 스페이드,1 다이아,2 하트,3 클로버) * 13 + (숫자 - 2)
-    const suit = Math.floor(id / 13), rank = id % 13;
+    const blank = id >= 100, suit = blank ? 4 : Math.floor(id / 13), rank = blank ? 0 : id % 13; // 100부터는 아직 모르는 남의 카드: 양쪽 다 뒷면
     this.mat = set.baseMat.clone(); this.mat.color.setScalar(BASE);
     this.mesh = new THREE.Mesh(cardGeometry(rank, suit), this.mat);
     this.mesh.rotation.order = 'YXZ';

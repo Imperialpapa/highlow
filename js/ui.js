@@ -3,6 +3,7 @@ import { fmt } from './util.js';
 import { rankOf, suitOf, SUIT_CHAR, rankStr, isRed, cardStr } from './rules.js';
 
 const $ = id => document.getElementById(id);
+const esc = t => String(t ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`); // 닉네임은 남이 적은 글이다
 const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
 
 export const mini = (id, cls = '') => `<span class="mini${isRed(id) ? ' r' : ''}${cls ? ' ' + cls : ''}">${SUIT_CHAR[suitOf(id)]}${rankStr(rankOf(id))}</span>`;
@@ -48,14 +49,15 @@ export class UI {
   /* ---------- 이름표 ---------- */
   makePlates(list) {
     $('plates').innerHTML = ''; this.plates.clear();
+    $('plates').classList.toggle('six', list.length > 4);
     for (const p of list) {
       const root = el('div', 'plate');
-      root.innerHTML = `<div class="nm"></div><div class="ch"></div><div class="op"></div><div class="hn"></div>`;
+      root.innerHTML = `<div class="nm"></div><div class="ch"></div><div class="op"></div><div class="hn"></div><div class="tm"><i></i></div>`;
       const badge = el('div', 'sbadge');
       if (!p.me) $('plates').appendChild(root); // 내 자리는 알림표만 쓴다
       $('plates').appendChild(badge);
       const q = c => root.querySelector('.' + c);
-      const pl = { root, badge, nm: q('nm'), ch: q('ch'), op: q('op'), hn: q('hn'), name: p.name, me: !!p.me, badgeT: 0, w: 0, h: 0 };
+      const pl = { root, badge, nm: q('nm'), ch: q('ch'), op: q('op'), hn: q('hn'), tm: q('tm'), name: p.name, boss: false, who: '', me: !!p.me, badgeT: 0, w: 0, h: 0 };
       pl.nm.textContent = p.name || '';
       this.plates.set(p.seat, pl);
     }
@@ -66,10 +68,30 @@ export class UI {
     if (s.open) p.op.innerHTML = s.open.map(c => (typeof c === 'number' ? mini(c) : mini(c.id, c.cls))).join('');
     if (s.turn != null) p.root.classList.toggle('turn', s.turn);
     if (s.out != null) p.root.classList.toggle('out', s.out);
-    if (s.boss != null) p.nm.innerHTML = p.name + (s.boss ? '<i>보스</i>' : '');
+    if (s.boss != null) { p.boss = s.boss; this._name(p); }
     if (s.hand != null) p.hn.innerHTML = s.hand;
     p.w = 0; // 크기가 바뀌었을 수 있다
   }
+  _name(p) { p.nm.innerHTML = esc(p.name) + (p.boss ? '<i>보스</i>' : ''); }
+  /* 함께하는 방: 그 자리에 누가 앉았는지. x = { name, human, away, next } */
+  setWho(seat, x) {
+    const p = this.plates.get(seat); if (!p) return;
+    p.name = x.name; p.root.classList.toggle('human', x.human); p.root.classList.toggle('away', x.human && x.away);
+    this._name(p); p.w = 0;
+  }
+  /* 고르는 시간이 줄어드는 막대. ms가 0이면 치운다 */
+  setClock(seat, ms) {
+    const box = seat === 0 ? $('my-clock') : this.plates.get(seat)?.tm; if (!box) return;
+    const bar = box.firstElementChild;
+    box.classList.toggle('on', ms > 0); bar.style.animation = 'none';
+    if (!(ms > 0)) return;
+    void bar.offsetWidth;
+    bar.style.setProperty('--from', Math.min(1, ms / 20000));
+    bar.style.animation = `drain ${Math.round(ms)}ms linear both, hurry .5s ${Math.round(Math.max(0, ms - 5000))}ms both`;
+  }
+  stopClocks() { this.setClock(0, 0); for (const s of this.plates.keys()) this.setClock(s, 0); }
+  /* 위쪽 오른편: 방이면 초대 단추와 함께하는 사람 수, 아니면 목표 */
+  setRoom(n) { $('goal').hidden = n != null; $('btn-invite').hidden = n == null; if (n != null) $('invite-count').textContent = n > 1 ? `${n}명이 함께하는 중` : '나 혼자 있습니다'; }
   /* 알림표: 방금 한 행동. hold가 0이면 지울 때까지 남는다 */
   badge(seat, text, cls = '', hold = 2.2) {
     const p = this.plates.get(seat); if (!p) return;
@@ -80,11 +102,11 @@ export class UI {
   }
   clearBadges() { for (const p of this.plates.values()) { clearTimeout(p.badgeT); p.badge.classList.remove('on'); } }
   /* 이름표는 머리 위에 놓는다 (x, y는 이름표 아랫변의 가운데). 화면 밖으로 나가지 않게 붙든다 */
-  placePlate(seat, x, y, show = true) {
+  placePlate(seat, x, y, show = true, high = false) {
     const p = this.plates.get(seat); if (!p || p.me) return;
     if (!p.w) { p.w = p.root.offsetWidth || 110; p.h = p.root.offsetHeight || 60; }
     if (x < p.w * 0.2 || x > innerWidth - p.w * 0.2) show = false; // 화면 밖에 앉은 사람의 이름표는 숨긴다
-    x = Math.max(p.w / 2 + 4, Math.min(innerWidth - p.w / 2 - 4, x)); y = Math.max(64 + p.h, y);
+    x = Math.max(p.w / 2 + 4, Math.min(innerWidth - p.w / 2 - 4, x)); if (high) y -= p.h + 5; y = Math.max((high ? 58 : 64) + p.h, y);
     p.root.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px) translate(-50%, -100%)`;
     p.root.style.visibility = show ? '' : 'hidden';
   }
@@ -98,7 +120,7 @@ export class UI {
   bubble(seat, name, text, sec = 2.4) {
     let b = this.bubbles.get(seat);
     if (!b) { b = { root: el('div', 'bubble'), t: 0 }; $('bubbles').appendChild(b.root); this.bubbles.set(seat, b); }
-    b.root.innerHTML = `<small>${name}</small>${text}`;
+    b.root.innerHTML = `<small>${esc(name)}</small>${text}`;
     b.root.classList.add('on');
     clearTimeout(b.t); b.t = setTimeout(() => b.root.classList.remove('on'), sec * 1000);
   }

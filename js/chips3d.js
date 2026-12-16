@@ -5,7 +5,7 @@ import { makeCanvas, tween, ease, rand, TAU, lerp } from './util.js';
 
 const DENOMS = [1, 5, 25, 100, 500, 2500, 10000];
 const COLORS = ['#b4b4b0', '#c61c2c', '#178a4c', '#18181e', '#7a28c0', '#e0a418', '#19b4c8'];
-const MAX = 900;
+const MAX = 1300;
 
 function topTexture() {
   const S = 128, [c, g] = makeCanvas(S, S);
@@ -52,7 +52,7 @@ export class Chips {
     const col = new THREE.Color();
     for (let i = 0; i < MAX; i++) this.mesh.setColorAt(i, col.set('#ffffff'));
     scene.add(this.mesh);
-    this.unit = 10;
+    this.unit = 10; this.perRow = 4;
     this.piles = new Map();
     this.dirty = true;
     this.colors = COLORS.map(c => new THREE.Color(c));
@@ -121,7 +121,7 @@ export class Chips {
       for (const d of chips) by.set(d, (by.get(d) || 0) + 1);
       const stacks = [];
       for (const [d, n] of [...by].sort((a, b) => b[0] - a[0])) for (let k = n; k > 0; k -= 14) stacks.push({ d, n: Math.min(14, k) });
-      const perRow = pile.style === 'bet' ? 3 : 4, gap = CHIP_R * 2.12;
+      const perRow = pile.style === 'bet' ? Math.min(3, this.perRow) : this.perRow, gap = CHIP_R * 2.12;
       stacks.forEach((s, i) => {
         const row = Math.floor(i / perRow), colI = i % perRow, cnt = Math.min(perRow, stacks.length - row * perRow);
         const lx = (colI - (cnt - 1) / 2) * gap, lz = -row * gap;

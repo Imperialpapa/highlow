@@ -11,8 +11,10 @@ import { UI } from './ui.js';
 import { Game, ACTION_NAME } from './engine.js';
 import * as AI from './ai.js';
 import { evalHigh, evalLow, rankOf, rankStr, CAT } from './rules.js';
-import { TABLES, START_ANTES, GOAL_ANTES, LINES, lineOf } from './lines.js';
-import { seatSpot, seatFwd, seatPos, setSpread } from './layout.js';
+import { TABLES, START_ANTES, GOAL_ANTES, lineOf } from './lines.js';
+import { seatSpot, seatFwd, seatPos, setSeats } from './layout.js';
+import { tellFor, feelingOf, cardReaction, thinkTime, actKey } from './tells.js';
+import { Room, createRoom, loadMe, saveMe, inviteLink, isCode, roomsReady } from './room.js';
 import { clock, tickClock, wait, rand, pick, chance, clamp, damp, lerp, fmt, TAU } from './util.js';
 
 const qs = new URLSearchParams(location.search);
@@ -42,10 +44,12 @@ stage.onFirework = () => snd.boom(0);
 ui.cardSource = id => cards.faceImage(id, 150);
 ui.onCard = id => { if (picker && picker.ids.includes(id)) picker.pick(id); };
 
-const POT = V(0, 0, -0.04), SHOE = V(0.47, 0.075, -0.45);
+const POT = V(0, 0, -0.04), SHOE = V(0.47, 0.075, -0.45), MUCK = V(0.33, 0, -0.33);
 let T = null;        // 지금 앉은 테이블
 let R = null;        // 지금 판의 화면 상태
-let seated = [null, null, null, null];
+let N = 4;           // 자리 수: 혼자 하면 4, 함께하면 6
+let seated = Array(N).fill(null);
+const opps = () => Array.from({ length: N - 1 }, (_, i) => i + 1);
 let picker = null;   // 카드 고르기
 let portrait = false, viewShift = 0;
 const view = { z: 1, ox: 0, oy: 0 }; // 두 손가락으로 키운 화면: 배율과, 보이는 네모의 왼쪽 위
@@ -57,12 +61,12 @@ const probe = new THREE.PerspectiveCamera();
 
 /* 세 사람의 머리부터 내 카드까지가 빈 화면 띠에 꼭 맞게 들어오는 눈높이와 화각을 찾는다 */
 function solveHome(aspect, half) {
-  const p = clamp((1.25 - aspect) / 0.75);
-  const pos = V(0, lerp(0.64, 1.1, p), lerp(1.66, 1.84, p));
-  const s3 = seatPos(3), s2 = seatPos(2);
+  const p = clamp((1.25 - aspect) / 0.75), six = N > 4;
+  const pos = six ? V(0, lerp(0.8, 1.5, p), lerp(1.72, 2.2, p)) : V(0, lerp(0.64, 1.1, p), lerp(1.66, 1.84, p));
+  const s3 = seatPos(N - 1), s2 = seatPos(N / 2), up = six && p > 0.5 ? 1.16 : 1.04; // 세로 화면의 다섯 사람은 이름표를 두 층으로 놓으므로 머리 위를 더 비운다
   const pts = [
     { p: V(s3.x + 0.3, 0.4, s3.z), axis: 'x' }, { p: V(0.3, 0.03, 0.86), axis: 'x' },
-    { p: V(0, 1.04, s2.z), axis: 'top' }, { p: V(s3.x, 1.04, s3.z), axis: 'top' },
+    { p: V(0, up, s2.z), axis: 'top' }, { p: V(s3.x, up, s3.z), axis: 'top' },
     { p: V(0, 0, 0.93), axis: 'bot' },
   ];
   let best = null;
@@ -158,12 +162,12 @@ function toScreen(v) {
 
 /* ---------- 자리 위의 위치들 ---------- */
 const myScale = () => (portrait ? 1.5 : 1.2); // 내 카드는 크게 놓는다. 세로 화면에서 넉 장이 한 줄에 들어가는 한도가 1.5배쯤이다
-const stackPos = s => (s === 0 ? (portrait ? seatSpot(0, 0.56, 0.4) : seatSpot(0, 0.14, 0.45)) : seatSpot(s, 0.14, -0.22));
+const stackPos = s => (s === 0 ? (portrait ? seatSpot(0, 0.56, 0.4) : seatSpot(0, 0.14, 0.45)) : N > 4 ? seatSpot(s, 0.1, portrait ? -0.085 : -0.12) : seatSpot(s, 0.14, -0.22));
 const betPos = s => (s === 0 ? (portrait ? seatSpot(0, 0.56, -0.38) : seatSpot(0, 0.56, 0)) : seatSpot(s, 0.55, 0.02)); // 세로 화면: 가운데는 판돈 글자 자리라 왼쪽에 건다
 const stackTop = s => stackPos(s).setY(0.05);
 
 function oppOpen(s, k, n) {
-  const spacing = n > 4 ? 0.05 : 0.072;
+  const spacing = N > 4 ? (n > 4 ? (portrait ? 0.03 : 0.042) : portrait ? 0.047 : 0.066) : n > 4 ? 0.05 : 0.072;
   const p = seatSpot(s, 0.33, -(k - (n - 1) / 2) * spacing, 0.056);
   const d = V(cam.home.pos.x - p.x, 0, cam.home.pos.z - p.z).normalize();
   p.addScaledVector(d, 0.0016 * k); p.y += 0.0005 * k;
@@ -171,7 +175,8 @@ function oppOpen(s, k, n) {
 }
 function oppHidden(s, k) {
   const f = seatFwd(s);
-  return { pos: seatSpot(s, 0.12, 0.15 + k * 0.03, 0.002 + k * 0.0014), yaw: Math.atan2(f.x, f.z) + Math.PI + (k - 1) * 0.1, tilt: 0, flip: Math.PI };
+  const side = N > 4 ? (portrait ? 0.07 : 0.1) + k * 0.018 : 0.15 + k * 0.03;
+  return { pos: seatSpot(s, 0.12, side, 0.002 + k * 0.0014), yaw: Math.atan2(f.x, f.z) + Math.PI + (k - 1) * 0.1, tilt: 0, flip: Math.PI };
 }
 function myTilt(z, y) { return clamp(Math.PI / 2 - Math.atan2(cam.home.pos.y - y, cam.home.pos.z - z), 0.55, 1.02); }
 function myHidden(k, n) {
@@ -197,20 +202,24 @@ function dealOne(id, pose) {
   snd.card();
   return c.move(pose, 0.36, { arc: 0.1 });
 }
-function muckPose() { const n = R.muck++; return { pos: V(0.33 + rand(-0.03, 0.03), 0.003 + n * 0.0013, -0.33 + rand(-0.03, 0.03)), yaw: rand(TAU), tilt: 0, flip: Math.PI, scale: 1 }; }
+function muckPose() { const n = R.muck++; return { pos: V(MUCK.x + rand(-0.03, 0.03), 0.003 + n * 0.0013, MUCK.z + rand(-0.03, 0.03)), yaw: rand(TAU), tilt: 0, flip: Math.PI, scale: 1 }; }
 
 /* ---------- 인물 ---------- */
 function seatCast(ids) {
   for (const c of seated) c && c.dispose();
-  seated = [null, null, null, null];
+  seated = Array(N).fill(null);
   ids.forEach((id, i) => { const c = new Character(CAST[id], i + 1); stage.scene.add(c.root); seated[i + 1] = c; });
 }
-const fast = () => clock.scale > baseSpeed * 1.5;
+const ROOM_SPEED = 1.2;                                     // 함께할 때는 모두 같은 빠르기로 본다
+const pace = () => (T && T.multi ? ROOM_SPEED : baseSpeed);
+const fast = () => clock.scale > pace() * 1.5;
+const isHuman = s => !!(T && T.multi && T.game.players[s].human);
+const nameAt = s => (T && T.multi ? T.game.players[s].name : seated[s].def.name);
 
 /* 말하기: 말풍선, 입 모양, 목소리 */
 function say(s, key, { p = 1, text = null, force = false } = {}) {
   const ch = seated[s];
-  if (!ch || (fast() && !force) || Math.random() > p) return Promise.resolve();
+  if (!ch || isHuman(s) || (fast() && !force) || Math.random() > p) return Promise.resolve(); // 사람이 앉은 자리는 대사를 하지 않는다
   const line = text || lineOf(ch.def.id, key);
   if (!line) return Promise.resolve();
   const sec = line.length / (ch.def.voice.rate || 6.5) + 1.5;
@@ -219,60 +228,41 @@ function say(s, key, { p = 1, text = null, force = false } = {}) {
   return ch.say(line, v => { if (!spoken) snd.babble(ch.def.voice, VOWEL_OPEN[v] || 0.5); });
 }
 
-/* 버릇: 패가 좋은지 나쁜지가 얼굴과 몸짓에 새어 나온다. feeling = strong | medium | weak | bluff */
-function tell(s, feeling) {
-  const ch = seated[s], id = ch.def.id;
-  let did = false;
-  switch (id) {
-    case 'eunha': if (feeling === 'strong' ? chance(0.7) : chance(0.04)) { ch.setMood('smug', 0.8, 1.6); did = true; } break;
-    case 'han': if (feeling === 'strong' ? chance(0.75) : chance(0.06)) { ch.gesture('touchFace', { x: -0.05, y: 0.66, hold: 0.9 }); ch.setMood('thinking', 0.4, 1.2); did = true; } break;
-    case 'jay': if (feeling === 'bluff' ? chance(0.8) : chance(0.08)) { ch.lookAt('away', 2.6); ch.setMood('poker', 0.5, 2); did = true; } else if (feeling === 'strong') ch.lookAt('player', 2.5); break;
-    case 'sodam': ch.setMood({ strong: 'excited', medium: 'thinking', weak: 'worried', bluff: 'nervous' }[feeling], 0.95, 2.4); did = true; break;
-    case 'seo': if (feeling === 'strong' ? chance(0.5) : chance(0.05)) { ch.setMood('suspicious', 0.4, 1.4); did = true; } break;
-    default: break; // 백 사장은 말로 드러난다
-  }
-  if (did) return;
-  if (Math.random() > ch.def.play.face) ch.setMood({ strong: 'confident', medium: 'thinking', weak: 'worried', bluff: 'tense' }[feeling], 0.55, 1.5);
-  else ch.setMood(chance(0.6) ? 'poker' : 'thinking', 0.6, 1.5);
+/* 버릇: 패가 좋은지 나쁜지가 얼굴과 몸짓에 새어 나온다 (무엇이 새어 나올지는 tells.js가 정한다) */
+function play(s, steps) {
+  const ch = seated[s];
+  if (!ch || !steps) return;
+  for (const x of steps) { if (x.m) ch.setMood(x.m, x.k, x.t); else if (x.g) ch.gesture(x.g, x.o); else if (x.l) ch.lookAt(x.l, x.t); }
 }
+const tell = (s, mind) => play(s, tellFor(seated[s].def.id, feelingOf(mind)));
 
 /* 새 카드를 받았을 때의 반응: 승산이 얼마나 달라졌나 */
 function reactToCards() {
-  for (let s = 1; s <= 3; s++) {
+  for (let s = 1; s < N; s++) {
     const p = T.game.players[s], ch = seated[s];
     if (!p.inHand || p.folded) continue;
     const ctx = T.game.aiCtx(p), ratio = AI.estimate(ctx, 90).win * (ctx.opps.length + 1), d = ratio - (R.ratio[s] ?? ratio);
     R.ratio[s] = ratio;
-    if (Math.abs(d) < 0.22) continue;
-    const leak = Math.random() > ch.def.play.face * 0.9, k = clamp(Math.abs(d) * 1.2, 0.35, 1);
-    ch.lookAt('cards', 0.8);
-    if (!leak) { ch.setMood('poker', 0.5, 1.2); continue; }
-    ch.setMood(d > 0 ? (ch.def.id === 'sodam' ? 'excited' : 'happy') : ch.def.id === 'jay' || ch.def.id === 'baek' ? 'annoyed' : 'worried', k * (ch.def.id === 'seo' ? 0.4 : 0.8), 1.4);
-    if (Math.abs(d) > 0.5) say(s, d > 0 ? 'good' : 'bad', { p: 0.4 });
+    const c = cardReaction(ch.def.id, d);
+    if (c) { play(s, c.steps); if (c.say) say(s, c.say); }
   }
 }
 
 /* 컴퓨터가 고민하는 시간 */
 async function aiThink(s, d) {
-  const ch = seated[s], mind = d.mind, kind = d.plan;
-  const feeling = mind.bluff ? 'bluff' : mind.strength;
-  R.mind[s] = mind;
-  const big = kind === 'half' || kind === 'full' || d.toCall > d.pot * 0.3;
+  const ch = seated[s], t = T.multi ? d.think : thinkTime(d);
+  if (d.mind) R.mind[s] = d.mind;
   if (!fast()) camTo('focus', s);
   ch.lookAt(chance(0.5) ? 'cards' : 'pot', 0.7);
-  let t = rand(0.5, 0.95) + (big ? rand(0.45, 0.95) : 0);
-  tell(s, feeling);
+  if (T.multi) play(s, d.tell); else tell(s, d.mind);
   if (t > 1.35 && chance(0.4)) { say(s, 'think', { p: 0.7 }); if (chance(0.5)) ch.gesture('think', { hold: t * 0.7 }); }
   await wait(t);
 }
 
 function actLine(s, d) {
-  const ch = seated[s], id = ch.def.id, mind = d.mind || {}, raise = d.raised;
-  let key = d.allIn ? 'allin' : d.kind, p = raise ? 0.9 : d.kind === 'call' ? 0.6 : 0.4;
-  if (id === 'baek' && raise) { if (mind.bluff ? chance(0.78) : chance(0.12)) { key = 'bluff'; p = 1; } }
-  else if (mind.bluff && raise && chance(0.3) && LINES[id].bluff.length) { key = 'bluff'; p = 1; }
-  else if (mind.strength === 'strong' && raise && chance(0.2)) key = 'strong';
-  return say(s, key, { p });
+  if (T.multi) return d.line && say(s, '', { text: d.line });
+  const key = actKey(seated[s].def.id, d, d.mind || {});
+  return key && say(s, key);
 }
 
 /* 얼굴을 눌러 가까이서 살핀다 */
@@ -282,8 +272,10 @@ function stare(s) {
   T.stareAt[s] = clock.real + 3.4;
   camPeek('close', s, 2.9);
   ch.lookAt('player', 3);
-  const m = R && R.mind[s];
-  if (m && !R.folded[s] && R.phase === 'bet') tell(s, m.bluff ? 'bluff' : m.strength);
+  const m = R && R.mind[s], live = R && !R.folded[s] && R.phase === 'bet';
+  if (m && live) tell(s, m);
+  else if (live && R.stare[s]) play(s, R.stare[s]);
+  else if (isHuman(s)) ch.setMood('poker', 0.5, 2.4);
   else ch.setMood({ sodam: 'shy', jay: 'smug', seo: 'flirt', eunha: 'suspicious', han: 'happy', baek: 'grin' }[ch.def.id], 0.7, 2.4);
   if (ch.def.id === 'jay' && chance(0.4)) ch.winkOnce();
   say(s, 'stare', { p: 0.45 });
@@ -294,12 +286,12 @@ let lifeAt = 3;
 function lifeTick() {
   if (clock.real < lifeAt) return;
   lifeAt = clock.real + rand(3.2, 6.5);
-  const list = [1, 2, 3].filter(s => seated[s] && !(R && R.turn === s));
+  const list = opps().filter(s => seated[s] && !(R && R.turn === s));
   if (!list.length) return;
   const s = pick(list), ch = seated[s], id = ch.def.id, r = Math.random();
   if (ch.talk) return;
   if (!T) { // 첫 화면: 서로 떠들고 논다
-    const other = seated[pick([1, 2, 3].filter(x => x !== s))];
+    const other = seated[pick(opps().filter(x => x !== s))];
     if (r < 0.3) { ch.lookAt('point', 2.2, other.headWorld(V())); ch.setMood(pick(['happy', 'grin', 'smug', 'laugh']), 0.7, 2); }
     else if (r < 0.5) { ch.gesture('riffle', { at: stackPos(s), n: 2 }); ch.lookAt('chips', 1.2); }
     else if (r < 0.65) ch.gesture(pick(['think', 'cross', 'shrug']), { hold: 1.6 });
@@ -326,7 +318,7 @@ function partialName(ids) {
   return rankStr(g[0][0]) + ' 탑';
 }
 function updateMyHand() {
-  if (!R || R.folded[0]) { ui.setMyHand(R && R.folded[0] ? '다이' : ''); ui.setMyCards([], []); return; }
+  if (!R || R.folded[0] || T?.watching) { ui.setMyHand(T?.watching ? '구경 중 · 다음 판부터 앉습니다' : R && R.folded[0] ? '다이' : ''); ui.setMyCards([], []); return; }
   const ids = [...R.hid[0], ...R.open[0]];
   ui.setMyCards(R.hid[0], R.open[0], !!picker);
   if (R.open[0].length === 0) { ui.setMyHand(''); return; }
@@ -335,10 +327,10 @@ function updateMyHand() {
   ui.setMyHand(html);
 }
 function updatePlates() {
-  for (let s = 1; s <= 3; s++) { const p = T.game.players[s]; ui.setPlate(s, { chips: p.chips, open: R && !R.shown ? R.open[s] : undefined }); }
+  for (let s = 1; s < N; s++) { const p = T.game.players[s]; ui.setPlate(s, { chips: p.chips, open: R && !R.shown ? R.open[s] : undefined }); }
   ui.setMe(T.game.players[0].chips);
 }
-function setStacks() { for (let s = 0; s <= 3; s++) chips.setPile('s' + s, T.game.players[s].chips, stackPos(s), 'stack', seatFwd(s)); }
+function setStacks() { for (let s = 0; s < N; s++) chips.setPile('s' + s, T.game.players[s].chips, stackPos(s), 'stack', seatFwd(s)); }
 function tension() {
   const g = T.game, hot = g.pot > g.ante * 70 || g.players.some(p => p.inHand && !p.folded && p.allIn);
   const m = hot ? 'tense' : 'normal';
@@ -386,33 +378,35 @@ async function chooseBet(d) {
 }
 
 /* ---------- 한 판의 연출 ---------- */
+const each = f => Array.from({ length: N }, f);
+const newHand = () => ({ hid: each(() => []), open: each(() => []), folded: each(() => false), bet: each(() => 0), ratio: [], mind: [], stare: [], declare: [], muck: 0, turn: -1, phase: 'deal', tags: null, shown: false, waitSince: 0, lastRaiser: -1 });
 const H = {
   async handStart(d) {
     const g = T.game;
-    R = { hid: [[], [], [], []], open: [[], [], [], []], folded: [false, false, false, false], bet: [0, 0, 0, 0], ratio: [], mind: [], declare: [], muck: 0, turn: -1, phase: 'deal', tags: null, shown: false, waitSince: 0, lastRaiser: -1 };
+    R = newHand();
     cards.hideAll(); ui.clearBadges(); ui.clearTags();
-    for (let s = 0; s <= 3; s++) ui.setPlate(s, { open: [], out: !g.players[s].inHand, turn: false, boss: false, hand: '' });
-    clock.scale = baseSpeed;
+    for (let s = 0; s < N; s++) ui.setPlate(s, { open: [], out: !g.players[s].inHand, turn: false, boss: false, hand: '' });
+    if (!T.multi) clock.scale = baseSpeed;
     stage.setMood('normal'); snd.setMood('normal');
     camTo('home');
-    ui.setWhere(`${T.idx + 1}번 테이블 · ${T.def.name}`, `${d.handNo}번째 판 · ${MODE_NAME[T.mode]}`);
+    ui.setWhere(T.multi ? T.def.name : `${T.idx + 1}번 테이블 · ${T.def.name}`, `${d.handNo}번째 판 · ${MODE_NAME[T.mode]}`);
     ui.setMyHand(''); ui.setWait('카드를 돌리는 중입니다');
     ui.setPot(0, false, 0); chips.remove('pot'); ui.setMyCards([], []);
     setStacks(); updatePlates();
-    if (d.handNo > 1) say(pick([1, 2, 3]), 'deal', { p: 0.3 });
+    if (d.handNo > 1) say(pick(opps()), 'deal', { p: 0.3 });
     await wait(0.25);
   },
 
   async ante(d) {
     const g = T.game, jobs = [];
-    for (let s = 0; s <= 3; s++) if (g.players[s].inHand) jobs.push(chips.fly(stackTop(s), POT, g.ante, { dur: 0.4, spread: 0.05 }));
+    for (let s = 0; s < N; s++) if (g.players[s].inHand) jobs.push(chips.fly(stackTop(s), POT, g.ante, { dur: 0.4, spread: 0.05 }));
     snd.chips(6, 0.05, 0.35);
     setStacks(); updatePlates();
     await Promise.all(jobs);
     chips.setPile('pot', d.pot, POT, 'pot'); ui.setPot(d.pot, true);
   },
 
-  async deal({ street, cards: list }) {
+  async deal({ street, cards: list, react }) {
     R.phase = 'deal'; R.turn = -1;
     camTo('home');
     ui.setWait(street === 3 ? '카드를 돌리는 중입니다' : `${street}번째 카드`);
@@ -428,12 +422,15 @@ const H = {
     await Promise.all(jobs);
     updatePlates(); updateMyHand();
     if (street === 3 || street === 7) {
-      for (let s = 1; s <= 3; s++) if (!R.folded[s] && T.game.players[s].inHand) {
+      for (let s = 1; s < N; s++) if (!R.folded[s] && T.game.players[s].inHand) {
         const ch = seated[s];
         wait(rand(0.05, 0.5)).then(() => { if (!fast()) { ch.gesture('peek', { at: oppHidden(s, 1).pos, hold: rand(0.6, 1.1) }); ch.lookAt('cards', 1.4); } });
       }
     }
-    if (street > 3) { reactToCards(); await wait(0.45); }
+    if (street > 3) {
+      if (T.multi) for (const x of react) { play(x.seat, x.steps); if (x.line) say(x.seat, '', { text: x.line }); } else reactToCards();
+      await wait(0.45);
+    }
   },
 
   async start({ picks }) {
@@ -451,23 +448,28 @@ const H = {
     }
     await Promise.all(jobs);
     updatePlates(); updateMyHand();
-    for (let s = 1; s <= 3; s++) R.ratio[s] = undefined;
+    for (let s = 1; s < N; s++) R.ratio[s] = undefined;
     await wait(0.2);
   },
 
   async boss({ seat }) {
-    for (let s = 0; s <= 3; s++) ui.setPlate(s, { boss: s === seat });
+    for (let s = 0; s < N; s++) ui.setPlate(s, { boss: s === seat });
     if (seat === 0 && !fast()) ui.toast('펼친 패가 가장 높습니다. 먼저 베팅하세요.', 1.8);
   },
 
   async turn(d) {
     const s = d.seat;
     R.phase = 'bet'; R.turn = s;
-    for (let k = 1; k <= 3; k++) ui.setPlate(k, { turn: k === s });
+    for (let k = 1; k < N; k++) ui.setPlate(k, { turn: k === s });
     if (s === 0) {
       camTo('home'); if (!AUTO) snd.turn(); ui.setWait('');
-      for (let k = 1; k <= 3; k++) if (!R.folded[k]) seated[k].lookAt('player', 2);
-    } else { ui.setWait(`${seated[s].def.name}의 차례입니다`); await aiThink(s, d); }
+      for (let k = 1; k < N; k++) if (!R.folded[k]) seated[k].lookAt('player', 2);
+      if (T.multi && d.ai) { ui.setWait(T.watching ? '' : 'AI가 대신 두는 중입니다'); await wait(d.think); }
+    } else if (T.multi && !d.ai) { // 다른 사람의 차례: 잠깐 다가갔다가 내 패가 보이게 돌아온다
+      ui.setWait(`${nameAt(s)}님의 차례입니다`);
+      const r = R; camTo('focus', s); seated[s].lookAt('cards', 2);
+      wait(3).then(() => { if (R === r && R.turn === s) camTo('home'); });
+    } else { R.stare[s] = d.stare; ui.setWait(`${nameAt(s)}의 차례입니다`); await aiThink(s, d); }
   },
 
   async act(d) {
@@ -486,7 +488,8 @@ const H = {
       if (human) {
         updateMyHand();
         if (R.lastRaiser > 0 && !R.folded[R.lastRaiser]) say(R.lastRaiser, 'vsFold', { p: 0.6 });
-        if (g.alive().length > 1) { ui.toast('다이 — 남은 판은 빠르게 넘어갑니다', 1.6); clock.scale = baseSpeed * 3; ui.setWait('빠르게 넘기는 중'); }
+        if (g.alive().length > 1 && T.multi) ui.setWait('이번 판이 끝날 때까지 구경합니다');
+        else if (g.alive().length > 1) { ui.toast('다이 — 남은 판은 빠르게 넘어갑니다', 1.6); clock.scale = baseSpeed * 3; ui.setWait('빠르게 넘기는 중'); }
       }
     } else if (d.kind === 'check') {
       ui.badge(s, '체크', '', 1.8);
@@ -505,14 +508,14 @@ const H = {
       ui.setPot(d.pot, true, g.curBet);
       if (d.raised) R.lastRaiser = s;
       if (d.allIn) {
-        ui.banner('올인!', human ? '모든 칩을 걸었습니다' : ch.def.name, { dur: 1.5 });
+        ui.banner('올인!', human && !T.watching ? '모든 칩을 걸었습니다' : nameAt(s), { dur: 1.5 });
         snd.allin(); stage.flash(0.45); cam.shake = 0.6; fx.ring(to, [3, 0.7, 0.4], 2); fx.burst(to.clone().setY(0.05), { count: 50, speed: 1.3, up: 1.6 });
-        if (human) { const k = pick([1, 2, 3].filter(x => !R.folded[x])); if (k) { seated[k].setMood('surprised', 0.8, 1.6); say(k, 'vsAllin', { p: 0.8 }); } }
+        if (human) { const k = pick(opps().filter(x => !R.folded[x])); if (k) { seated[k].setMood('surprised', 0.8, 1.6); say(k, 'vsAllin', { p: 0.8 }); } }
         await wait(0.8);
       } else if (d.raised) {
         fx.ring(to, [2.4, 1.7, 0.6], 0.7, 0.5);
-        if (human && d.cost > d.pot * 0.3) { const k = pick([1, 2, 3].filter(x => !R.folded[x])); if (k) { seated[k].setMood(pick(['surprised', 'suspicious', 'worried']), 0.6, 1.4); say(k, 'vsRaise', { p: 0.45 }); } }
-        else if (!human) for (let k = 1; k <= 3; k++) if (k !== s && !R.folded[k] && chance(0.6)) seated[k].lookAt('point', 1.3, headOf(s));
+        if (human && d.cost > d.pot * 0.3) { const k = pick(opps().filter(x => !R.folded[x])); if (k) { seated[k].setMood(pick(['surprised', 'suspicious', 'worried']), 0.6, 1.4); say(k, 'vsRaise', { p: 0.45 }); } }
+        else if (!human) for (let k = 1; k < N; k++) if (k !== s && !R.folded[k] && chance(0.6)) seated[k].lookAt('point', 1.3, headOf(s));
       }
     }
     tension();
@@ -521,13 +524,13 @@ const H = {
 
   async streetEnd(d) {
     R.turn = -1; R.phase = 'deal';
-    for (let s = 0; s <= 3; s++) ui.setPlate(s, { turn: false });
+    for (let s = 0; s < N; s++) ui.setPlate(s, { turn: false });
     const jobs = [];
-    for (let s = 0; s <= 3; s++) if (R.bet[s] > 0) { chips.remove('b' + s); jobs.push(chips.fly(betPos(s).setY(0.02), POT, R.bet[s], { dur: 0.42, spread: 0.07 })); R.bet[s] = 0; }
+    for (let s = 0; s < N; s++) if (R.bet[s] > 0) { chips.remove('b' + s); jobs.push(chips.fly(betPos(s).setY(0.02), POT, R.bet[s], { dur: 0.42, spread: 0.07 })); R.bet[s] = 0; }
     if (jobs.length) { snd.chips(8, 0.12, 0.4); await Promise.all(jobs); }
     chips.setPile('pot', d.pot, POT, 'pot'); ui.setPot(d.pot, false, 0);
     ui.clearBadges();
-    for (let s = 0; s <= 3; s++) if (R.folded[s]) ui.badge(s, '다이', 'die', 0);
+    for (let s = 0; s < N; s++) if (R.folded[s]) ui.badge(s, '다이', 'die', 0);
     await wait(0.15);
   },
 
@@ -549,9 +552,9 @@ const H = {
   },
 
   async showdown(res) {
-    const g = T.game, mode = T.mode, me = res.shown.includes(0);
+    const mode = T.mode, me = res.shown.includes(0) && !T.watching;
     R.phase = 'show'; R.shown = true; R.turn = -1;
-    clock.scale = baseSpeed;
+    if (!T.multi) clock.scale = baseSpeed;
     ui.clearActions(); ui.setWait(''); ui.prompt(null);
     stage.setMood('showdown'); snd.setMood('showdown');
     ui.banner('승부!', '', { cls: 'small', dur: 1.1 }); snd.whoosh();
@@ -603,7 +606,7 @@ const H = {
 
   async winByFold(res) {
     R.phase = 'show'; R.turn = -1;
-    clock.scale = baseSpeed;
+    if (!T.multi) clock.scale = baseSpeed;
     ui.clearActions(); ui.setWait(''); ui.prompt(null);
     const win = new Map([[res.winners[0], { amount: res.pay[res.winners[0]], sides: new Set(['all']) }]]);
     await wait(0.3);
@@ -612,14 +615,17 @@ const H = {
 
   async handEnd(res) {
     const g = T.game, me = g.players[0];
-    T.stats.hands++;
-    if ((res.net[0] || 0) > 0) { T.stats.won++; T.stats.bestPot = Math.max(T.stats.bestPot, res.net[0]); }
-    if (res.shown.includes(0) && (res.net[0] || 0) > 0) { const hi = res.hi.get(0); if (!T.stats.best || hi.score > T.stats.best.score) T.stats.best = hi; }
-    setStacks(); updatePlates(); ui.setGoal(me.chips, T.goal);
+    if (!T.multi) {
+      T.stats.hands++;
+      if ((res.net[0] || 0) > 0) { T.stats.won++; T.stats.bestPot = Math.max(T.stats.bestPot, res.net[0]); }
+      if (res.shown.includes(0) && (res.net[0] || 0) > 0) { const hi = res.hi.get(0); if (!T.stats.best || hi.score > T.stats.best.score) T.stats.best = hi; }
+      ui.setGoal(me.chips, T.goal);
+    }
+    setStacks(); updatePlates();
     // 기분: 많이 잃은 사람은 흔들리고, 많이 딴 사람은 느긋해진다
-    for (let s = 1; s <= 3; s++) {
+    for (let s = 1; s < N; s++) {
       const p = g.players[s], ch = seated[s], net = res.net[s] || 0;
-      p.brain.tilt = clamp((p.brain.tilt || 0) + (net < -g.ante * 40 ? 0.3 : net > 0 ? -0.2 : -0.04), 0, 1);
+      if (p.brain) p.brain.tilt = clamp((p.brain.tilt || 0) + (net < -g.ante * 40 ? 0.3 : net > 0 ? -0.2 : -0.04), 0, 1);
       ch.setRest(p.chips > T.start * 1.5 ? 'confident' : p.chips < T.start * 0.45 ? (ch.def.id === 'sodam' ? 'worried' : ch.def.id === 'jay' || ch.def.id === 'baek' ? 'annoyed' : 'tense') : 'neutral', 0.45);
     }
     await wait(fast() ? 0.4 : 1.5);
@@ -627,8 +633,19 @@ const H = {
     await Promise.all([...cards.cards.values()].filter(c => c.mesh.visible).map((c, i) => wait(i * 0.012).then(() => c.move({ pos: SHOE, yaw: -0.75, tilt: 0, flip: Math.PI, scale: 1 }, 0.3, { arc: 0.04 }))));
     cards.hideAll(); snd.card();
     ui.clearBadges();
-    for (let s = 0; s <= 3; s++) ui.setPlate(s, { open: [], hand: '', out: false, boss: false });
+    for (let s = 0; s < N; s++) ui.setPlate(s, { open: [], hand: '', out: false, boss: false });
     stage.setMood('normal'); snd.setMood('normal');
+  },
+
+  /* 함께하는 방: 칩이 떨어진 자리를 다시 채운다 */
+  async refill({ seats }) {
+    for (const s of seats) {
+      ui.badge(s, '칩 다시 채움', '', 2.4);
+      if (s === 0 && !T.watching) ui.toast('칩이 떨어져 다시 채웠습니다', 2.6);
+      else if (s && !isHuman(s)) { say(s, 'bust', { force: true }); seated[s].setMood('annoyed', 0.7, 2); }
+    }
+    setStacks(); updatePlates(); snd.chips(10, 0, 0.5);
+    await wait(1.4);
   },
 };
 
@@ -649,8 +666,8 @@ function settleNote(res) {
   return out.join(' · ');
 }
 async function payout(res, win, shownMe, byFold = false) {
-  const g = T.game, mine = win.get(0)?.amount || 0, net = res.net[0] ?? 0;
-  const winners = [...win.keys()], others = winners.filter(s => s !== 0).map(s => seated[s].def.name).join(' · ');
+  const g = T.game, mine = T.watching ? 0 : win.get(0)?.amount || 0, net = T.watching ? 0 : res.net[0] ?? 0;
+  const winners = [...win.keys()], others = winners.filter(s => s !== 0 || T.watching).map(nameAt).join(' · ');
   const hiWinners = byFold ? [] : winners.filter(s => win.get(s).sides.has('all') || win.get(s).sides.has('high'));
   const bestCat = Math.max(-1, ...hiWinners.map(s => res.hi.get(s).cat));
   const bigPot = res.pot >= g.ante * 90;
@@ -677,7 +694,7 @@ async function payout(res, win, shownMe, byFold = false) {
   }
   // 칩이 흘러간다
   chips.remove('pot'); ui.setPot(0, false, 0);
-  for (let s = 0; s <= 3; s++) if (R.bet[s] > 0) { chips.remove('b' + s); R.bet[s] = 0; }
+  for (let s = 0; s < N; s++) if (R.bet[s] > 0) { chips.remove('b' + s); R.bet[s] = 0; }
   const jobs = [];
   for (const [s, w] of win) {
     const to = stackTop(s);
@@ -689,7 +706,7 @@ async function payout(res, win, shownMe, byFold = false) {
   setStacks(); updatePlates();
   // 얼굴들
   let spoke = false;
-  for (let s = 1; s <= 3; s++) {
+  for (let s = 1; s < N; s++) {
     const ch = seated[s], p = g.players[s];
     if (!p.inHand) continue;
     const n = res.net[s] || 0, bigN = Math.abs(n) > g.ante * 60;
@@ -702,9 +719,9 @@ async function payout(res, win, shownMe, byFold = false) {
     } else if (mine > 0 && chance(0.5)) ch.lookAt('player', 1.6);
   }
   if (!spoke && mine > 0) {
-    const losers = [1, 2, 3].filter(s => res.shown.includes(s) && !win.has(s));
+    const losers = opps().filter(s => res.shown.includes(s) && !win.has(s));
     if (losers.length) { const s = pick(losers); say(s, Math.abs(res.net[s]) > g.ante * 60 ? 'loseBig' : 'lose', { p: 0.85, force: true }); }
-    else { const s = pick([1, 2, 3]); if (net > g.ante * 60) { say(s, 'playerWin', { p: 0.6, force: true }); seated[s].gesture('clap', { onTap: () => snd.knock() }); } }
+    else { const s = pick(opps()); if (net > g.ante * 60) { say(s, 'playerWin', { p: 0.6, force: true }); seated[s].gesture('clap', { onTap: () => snd.knock() }); } }
   }
   await wait(mine > 0 ? 1.5 : 1.1);
 }
@@ -712,6 +729,7 @@ async function payout(res, win, shownMe, byFold = false) {
 /* ---------- 테이블 ---------- */
 function teardown() {
   if (T) T.alive = false;
+  ui.stopClocks();
   T = null; R = null; picker = null; view.z = 1; view.ox = view.oy = 0;
   clock.waits.length = 0; clock.tweens.length = 0; clock.scale = 1;
   cards.hideAll(); chips.clear(); fx.clear(); snd.hush();
@@ -720,12 +738,20 @@ function teardown() {
   cam.holdUntil = 0;
 }
 
+/* 자리 수에 맞춰 카드 통과 버린 카드의 자리도 옮긴다. 여섯 자리에서는 맞은편이 꽉 차므로 내 쪽 양옆에 둔다 */
+function arrange(n, spread) {
+  const six = n > 4;
+  N = n; setSeats(n, spread); chips.perRow = six ? 3 : 4;
+  SHOE.set(six ? 0.7 : 0.47, 0.075, six ? 0.3 : -0.45); MUCK.set(six ? -0.68 : 0.33, 0, six ? 0.3 : -0.33);
+  stage.shoe.position.set(six ? 0.75 : 0.5, 0, six ? 0.32 : -0.5); stage.shoe.rotation.y = six ? -1.9 : -0.75;
+}
+
 async function startTable(mode, idx) {
   await ui.fade(true);
   teardown();
   const def = TABLES[idx], start = def.ante * START_ANTES, goal = def.ante * GOAL_ANTES;
   stage.setTheme(def.theme);
-  setSpread(stage.aspect < 0.85 ? 29 : 38);
+  arrange(4, stage.aspect < 0.85 ? 29 : 38);
   seatCast(def.cast);
   const game = new Game({ mode, ante: def.ante, seats: [{ name: '나', chips: start, human: true }, ...def.cast.map(id => ({ name: CAST[id].name, chips: start, brain: { ...CAST[id].play, tilt: 0 } }))] });
   T = { mode, idx, def, game, start, goal, alive: true, stareAt: [], stats: { hands: 0, won: 0, bestPot: 0, best: null } };
@@ -733,7 +759,7 @@ async function startTable(mode, idx) {
   layoutCamera();
   chips.setUnit(def.ante);
   ui.makePlates([{ seat: 0, me: true }, ...def.cast.map((id, i) => ({ seat: i + 1, name: CAST[id].name }))]);
-  ui.setWhere(`${idx + 1}번 테이블 · ${def.name}`, MODE_NAME[mode]);
+  ui.setWhere(`${idx + 1}번 테이블 · ${def.name}`, MODE_NAME[mode]); ui.setRoom(null);
   ui.setGoal(start, goal); ui.setPot(0, false, 0); ui.setMe(start); ui.setMyHand(''); ui.setMyCards([], []); ui.setWait('');
   setStacks(); updatePlates();
   ui.showTitle(false); ui.showHud(true);
@@ -742,8 +768,8 @@ async function startTable(mode, idx) {
   await ui.fade(false);
   if (T.game !== game) return;
   ui.banner(`${idx + 1}번 테이블`, `${def.name} · 목표 ${fmt(goal)}`, { dur: 2.3 }); snd.whoosh();
-  for (let s = 1; s <= 3; s++) seated[s].lookAt('player', 3);
-  const g = pick([1, 2, 3]);
+  for (let s = 1; s < N; s++) seated[s].lookAt('player', 3);
+  const g = pick(opps());
   seated[g].setMood('happy', 0.7, 2.2); seated[g].gesture('wave');
   say(g, 'greet');
   if (coarse && !save.tipZoom) { save.tipZoom = 1; persist(); wait(2.6).then(() => ui.toast('두 손가락을 벌리면 화면이 커집니다', 3.2)); }
@@ -764,7 +790,7 @@ async function runTable(run) {
   try {
     while (run.alive) {
       // 칩이 떨어진 상대는 다시 채워 온다
-      for (let s = 1; s <= 3; s++) {
+      for (let s = 1; s < N; s++) {
         const p = g.players[s];
         if (p.chips >= g.ante * 2) continue;
         p.chips = run.start; p.brain.tilt = 0.3;
@@ -792,13 +818,13 @@ async function finish(run, won) {
     stage.setMood('win'); stage.celebrate(1); stage.flash(0.6); snd.bigWin(); camTo('party');
     fx.confetti(V(0, 0, 0)); fx.fountain(POT.clone().setY(0.03), { count: 140 });
     for (let i = 0; i < 9; i++) wait(i * 0.35).then(() => stage.firework());
-    for (let s = 1; s <= 3; s++) { seated[s].setMood(pick(['happy', 'surprised', 'grin']), 0.8, 4); seated[s].lookAt('player', 4); wait(rand(0.2, 0.9)).then(() => seated[s].gesture('clap', { onTap: () => snd.knock() })); }
-    say(pick([1, 2, 3]), 'bye', { force: true });
+    for (let s = 1; s < N; s++) { seated[s].setMood(pick(['happy', 'surprised', 'grin']), 0.8, 4); seated[s].lookAt('player', 4); wait(rand(0.2, 0.9)).then(() => seated[s].gesture('clap', { onTap: () => snd.knock() })); }
+    say(pick(opps()), 'bye', { force: true });
     await wait(3.6);
   } else {
     ui.banner('칩이 바닥났습니다', '', { cls: 'small cool', dur: 2.6 });
     stage.setMood('lose'); snd.lose(); camTo('home');
-    say(pick([1, 2, 3]), 'byeLose', { force: true });
+    say(pick(opps()), 'byeLose', { force: true });
     await wait(2.8);
   }
   if (!run.alive) return;
@@ -816,16 +842,17 @@ async function finish(run, won) {
 }
 
 async function toTitle() {
+  if (room) { room.leave(); room = null; roomUrl(null); }
   await ui.fade(true);
   teardown();
   ui.showHud(false); ui.showTitle(true);
   ui.makePlates([]);
   const idx = Math.min(TABLES.length - 1, Math.max(save.seven, save.hilo));
   stage.setTheme(TABLES[idx].theme);
-  setSpread(38); seatCast(TABLES[idx].cast);
+  arrange(4, 38); seatCast(TABLES[idx].cast);
   layoutCamera();
   chips.setUnit(10);
-  for (let s = 1; s <= 3; s++) chips.setPile('s' + s, rand(1500, 5200), stackPos(s), 'stack', seatFwd(s));
+  for (let s = 1; s < N; s++) chips.setPile('s' + s, rand(1500, 5200), stackPos(s), 'stack', seatFwd(s));
   chips.setPile('pot', 2400, POT, 'pot');
   cam.mode = 'title'; cam.snap = true;
   stage.setMood('title'); snd.setMood('normal');
@@ -841,6 +868,203 @@ function openTables(mode) {
   ui.tables(MODE_NAME[mode], rows, i => { ui.closeSheet('sheet-tables'); startTable(mode, i); });
 }
 
+/* ---------- 함께하는 방 ---------- */
+const ROOM_DEF = { name: '함께하는 방', theme: 2 };
+let room = null, me = loadMe();
+
+/* 주소창에 방을 적어 두면 새로 고쳐도 같은 방으로 돌아온다 */
+function roomUrl(code) {
+  const u = new URL(location.href);
+  if (code) u.searchParams.set('room', code); else u.searchParams.delete('room');
+  history.replaceState(null, '', u);
+}
+
+/* 서버가 알려 준 숫자를 담는 판. 연출은 혼자 할 때의 Game과 같은 이름으로 읽는다 */
+function mirror(m) {
+  const g = { mode: m.mode, ante: m.ante, handNo: 0, street: 0, pot: 0, curBet: 0, players: m.seats.map((s, i) => ({ seat: i, name: s.name, human: s.human, chips: s.chips, inHand: false, folded: false, allIn: false })) };
+  g.alive = () => g.players.filter(p => p.inHand && !p.folded);
+  g.aiCtx = p => ({ // 내 자리에서 보이는 것만으로 만든다 (자동 진행 시험에만 쓴다)
+    mode: g.mode, street: g.street, mine: [...R.hid[p.seat], ...R.open[p.seat]], dead: [], opps: g.alive().filter(o => o !== p).map(o => ({ seat: o.seat, open: R.open[o.seat] })),
+    pot: g.pot, toCall: Math.max(0, g.curBet - R.bet[p.seat]), chips: p.chips, ante: g.ante,
+  });
+  return g;
+}
+function roomState(st) {
+  const g = T.game;
+  g.handNo = st.handNo; g.street = st.street; g.pot = st.pot; g.curBet = st.curBet;
+  st.p.forEach(([c, inHand, folded, allIn], i) => Object.assign(g.players[i], { chips: c, inHand, folded, allIn }));
+}
+function roomSeats(list) {
+  list.forEach((x, i) => { Object.assign(T.game.players[i], { name: x.name, human: x.human }); ui.setWho(i, x); });
+  T.watching = !list[0].human; T.away = list[0].human && list[0].away;
+  ui.setRoom(list.filter(x => x.human || x.next).length);
+  if (T.away) roomBack(); else if (T.backShown) { T.backShown = false; ui.clearActions(); }
+}
+/* 자리를 비운 동안: AI가 대신 두고 있으니 돌아오는 단추를 내놓는다 */
+function roomBack() {
+  if (ui.pending) return;
+  T.backShown = true;
+  ui.askChoice([{ id: 'back', label: '자리로 돌아오기', sub: 'AI가 대신 두고 있습니다', cls: 'go' }]).then(() => { T.backShown = false; room && room.send({ t: 'back' }); });
+}
+
+async function openRoomTable(m) {
+  await ui.fade(true);
+  teardown();
+  stage.setTheme(ROOM_DEF.theme);
+  arrange(m.seats.length, stage.aspect < 0.85 ? 26 : 35);
+  seatCast(m.seats.slice(1).map(x => x.cast));
+  T = { multi: true, mode: m.mode, idx: 0, def: ROOM_DEF, game: mirror(m), start: m.start, alive: true, stareAt: [], watching: true, away: false, askId: 0 };
+  clock.scale = ROOM_SPEED;
+  layoutCamera();
+  chips.setUnit(m.ante);
+  ui.makePlates(m.seats.map((x, i) => ({ seat: i, name: x.name, me: i === 0 })));
+  ui.setWhere(ROOM_DEF.name, MODE_NAME[m.mode]); ui.setPot(0, false, 0); ui.setMyHand(''); ui.setMyCards([], []); ui.setWait('');
+  ui.showTitle(false); ui.closeSheet('sheet-room'); ui.showHud(true);
+  cam.mode = 'home'; cam.snap = true;
+}
+
+/* 카드와 칩을 지금 모습 그대로 곧바로 놓는다 (들어올 때, 다시 이어졌을 때) */
+function restoreHand(h) {
+  const g = T.game;
+  cards.hideAll(); chips.clear(); ui.clearBadges(); ui.clearTags(); ui.clearActions(); ui.prompt(null); ui.stopClocks(); picker = null; T.askId = 0; T.backShown = false;
+  R = h ? newHand() : null;
+  if (h) {
+    Object.assign(R, { hid: h.hid, open: h.open, bet: h.bets.slice(), declare: h.declares, phase: h.phase, turn: h.turn, folded: g.players.map(p => p.inHand && p.folded) });
+    for (let s = 0; s < N; s++) {
+      R.hid[s].forEach((id, k) => cards.get(id).place(poseHidden(s, k, R.hid[s].length)));
+      R.open[s].forEach((id, k) => cards.get(id).place(poseOpen(s, k, R.open[s].length)));
+      if (R.bet[s] > 0) chips.setPile('b' + s, R.bet[s], betPos(s), 'bet', seatFwd(s));
+      ui.setPlate(s, { out: !g.players[s].inHand || R.folded[s], turn: s === h.turn, boss: s === h.boss, hand: '', open: R.open[s] });
+      if (R.folded[s]) ui.badge(s, '다이', 'die', 0);
+      else if (h.declares[s]) ui.badge(s, { high: '하이', low: '로우', swing: '스윙' }[h.declares[s]], { high: 'hi', low: 'lo', swing: 'sw' }[h.declares[s]], 0);
+    }
+    const bets = R.bet.reduce((a, b) => a + b, 0);
+    if (g.pot - bets > 0) chips.setPile('pot', g.pot - bets, POT, 'pot');
+    ui.setPot(g.pot, false, g.curBet && bets ? g.curBet : 0);
+    ui.setWhere(ROOM_DEF.name, `${g.handNo}번째 판 · ${MODE_NAME[T.mode]}`);
+    ui.setWait(h.phase === 'show' ? '이번 판을 마무리하는 중입니다' : h.turn > 0 ? `${nameAt(h.turn)}${isHuman(h.turn) ? '님' : ''}의 차례입니다` : '');
+  } else { ui.setPot(0, false, 0); for (let s = 0; s < N; s++) ui.setPlate(s, { open: [], hand: '', out: false, turn: false, boss: false }); ui.setWait('곧 시작합니다'); }
+  setStacks(); updatePlates(); updateMyHand();
+  stage.setMood('normal'); snd.setMood('normal'); camTo('home');
+}
+
+const roomHooks = {
+  /* 움직이던 것을 모두 멈춘다 */
+  reset() {
+    if (!T || !T.multi) return;
+    clock.waits.length = 0; clock.tweens.length = 0; clock.scale = ROOM_SPEED;
+    for (const c of seated) if (c) { c.gestureId++; c.talk = null; c._restHand('R'); c._restHand('L'); }
+  },
+  async snap(m) {
+    const fresh = !T || !T.multi, run = room;
+    if (fresh) await openRoomTable(m);
+    if (room !== run || !T || !T.multi) return;
+    roomState(m.st); restoreHand(m.hand); roomSeats(m.seats);
+    updateMyHand();
+    if (!fresh) return;
+    await ui.fade(false);
+    if (!T || !T.multi) return;
+    ui.banner(ROOM_DEF.name, T.watching ? '다음 판부터 앉습니다' : `${MODE_NAME[T.mode]} · 시작 칩 ${fmt(T.start)}`, { dur: 2.2 }); snd.whoosh();
+    if (m.seats.filter(x => x.human || x.next).length < 2) wait(2).then(() => ui.toast('오른쪽 위 초대하기로 링크를 보내면 함께할 수 있습니다', 4));
+  },
+  async event(type, d, st) {
+    if (!T || !T.multi) return;
+    roomState(st);
+    if (type === 'showdown' || type === 'winByFold' || type === 'handEnd') { d.hi = new Map(d.hi); d.lo = new Map(d.lo); }
+    if (type === 'start') for (const k of d.picks) if (k.was !== k.open) unveil(k.was, k.open);
+    if (type === 'showdown') for (const x in d.reveal) unveil(+x, d.reveal[x]);
+    if (type === 'act') ui.setClock(d.seat, 0);
+    if (type === 'start' || type === 'declare' || type === 'showdown') ui.stopClocks();
+    if ((type === 'act' && d.seat === 0) || type === 'start' || type === 'declare') { T.askId = 0; ui.clearActions(); ui.prompt(null); if (R) R.waitSince = 0; T.backShown = false; }
+    if (H[type] && (R || type === 'handStart' || type === 'refill')) await H[type](d);
+    if (T && T.away) roomBack();
+  },
+  ask(m) {
+    if (!T || !T.multi || !R) return;
+    const id = (T.askId = m.id), left = m.until - performance.now();
+    const answer = v => {
+      if (!T || T.askId !== id || !room) return;
+      T.askId = 0; ui.setClock(0, 0); room.send({ t: 'act', id, v });
+      if (m.kind === 'start') ui.setWait('다른 사람이 고르는 중입니다');
+    };
+    T.backShown = false;
+    if (m.kind === 'start') chooseStart(m.d.cards).then(answer);
+    else if (m.kind === 'declare') chooseDeclare(m.d.cards).then(answer);
+    else chooseBet(m.d).then(answer);
+    ui.setClock(0, left); // 5초 남으면 소리로도 알린다
+    setTimeout(() => { if (T && T.askId === id) { snd.knock(); snd.knock(0.15); } }, Math.max(0, left - 5000));
+  },
+  askEnd(m) {
+    if (!T || T.askId !== m.id) return;
+    T.askId = 0; picker = null; if (R) { R.tags = null; R.waitSince = 0; for (const id of R.hid[0]) { const c = cards.get(id); c.setDim(false); c.setLift(0); c.setGlow(false); } }
+    ui.clearActions(); ui.clearTags(); ui.markMyCards(); ui.prompt(null); ui.setClock(0, 0);
+    ui.toast('시간이 지나 자동으로 넘어갔습니다', 2.4);
+  },
+  clock(m) { if (T && T.multi && m.seat !== 0) ui.setClock(m.seat, m.until - performance.now()); },
+  seats(m) { if (T && T.multi) { roomSeats(m.seats); updateMyHand(); } },
+  note(text) { ui.toast(text, 3); },
+  lost() { ui.toast('연결이 끊겨 다시 잇는 중입니다', 4); },
+  behind(n) { if (T && T.multi) clock.scale = ROOM_SPEED * (n > 2 ? Math.min(4, 1 + n * 0.3) : 1); }, // 밀리면 빨리 돌려 따라잡는다
+  closed(why) {
+    const code = room && room.code; room = null;
+    const text = {
+      full: '자리가 모두 찼습니다. 누군가 나가면 다시 들어올 수 있습니다.', missing: '없는 방입니다. 초대 링크를 다시 확인해 주세요.', idle: '오래 움직임이 없어 방을 쉬게 했습니다. 다시 들어오면 이어집니다.',
+      replaced: '다른 창에서 이 방에 들어가 여기서는 나왔습니다.', lost: '방과 연결이 되지 않습니다. 인터넷 연결을 확인해 주세요.', flood: '연결에 문제가 생겨 방에서 나왔습니다.',
+    }[why];
+    const ask = () => { if (text) openRoomSheet(why === 'missing' ? null : code, text); };
+    if (T) toTitle().then(ask); else { roomUrl(null); ask(); }
+  },
+};
+/* 모르던 카드가 무엇인지 알게 됐다: 같은 자리에 같은 자세로 바꿔 놓는다 */
+function unveil(x, id) {
+  if (!R) return;
+  const a = cards.get(x), b = cards.get(id);
+  if (a.mesh.visible) b.place({ pos: V(a.s.x, a.s.y, a.s.z), yaw: a.s.yaw, tilt: a.s.tilt, flip: a.s.flip, scale: a.s.scale });
+  a.hide();
+  for (const list of R.hid) { const i = list.indexOf(x); if (i >= 0) list[i] = id; }
+}
+
+let roomMode = 'seven', roomCode = null;
+function openRoomSheet(code = null, message = '') {
+  roomCode = code;
+  $('room-title').textContent = code ? '초대받은 방' : '함께하기';
+  $('room-text').textContent = code ? '닉네임을 적고 들어가면 진행 중인 테이블에 다음 판부터 앉습니다.' : '방을 만들어 초대 링크를 보내면 여섯 명까지 한 테이블에서 겨룹니다. 빈자리는 AI가 채웁니다.';
+  $('room-mode').hidden = !!code; $('room-go').innerHTML = `<b>${code ? '들어가기' : '방 만들기'}</b>`; $('room-go').disabled = false;
+  $('room-new').hidden = !code;
+  $('room-error').hidden = !message; $('room-error').textContent = message;
+  $('room-name').value = me.name;
+  ui.openSheet('sheet-room');
+}
+async function goRoom() {
+  const name = $('room-name').value.trim(), btn = $('room-go'), fail = t => { $('room-error').hidden = false; $('room-error').textContent = t; btn.disabled = false; };
+  if (!name) { fail('닉네임을 적어 주세요.'); $('room-name').focus(); return; }
+  unlockAudio(); snd.click(); $('room-name').blur();
+  me.name = name; saveMe(me);
+  btn.disabled = true; $('room-error').hidden = true;
+  let code = roomCode;
+  if (!code) try { code = await createRoom(roomMode); } catch (e) { console.error(e); fail('방을 만들지 못했습니다. 잠시 뒤 다시 해 주세요.'); return; }
+  enterRoom(code);
+}
+function enterRoom(code) {
+  if (room) room.leave();
+  roomUrl(code);
+  room = new Room(code, me, roomHooks);
+}
+async function invite() {
+  if (!room) return;
+  const url = inviteLink(room.code), data = { title: '미드나잇 세븐', text: `${me.name}님이 ${MODE_NAME[T.mode]} 테이블에 초대했습니다`, url };
+  if (coarse && navigator.share) { try { await navigator.share(data); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  try { await navigator.clipboard.writeText(url); ui.toast('초대 링크를 복사했습니다. 함께할 사람에게 보내 주세요.', 3.2); }
+  catch { prompt('이 링크를 복사해 보내 주세요', url); }
+}
+$('go-room').hidden = !roomsReady;
+$('go-room').onclick = () => { unlockAudio(); snd.click(); openRoomSheet(); };
+$('room-go').onclick = goRoom;
+$('room-new').onclick = () => { snd.click(); roomUrl(null); openRoomSheet(); };
+$('room-name').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) goRoom(); };
+$('btn-invite').onclick = () => { snd.click(); invite(); };
+for (const b of $('room-mode').children) b.onclick = () => { snd.click(); roomMode = b.dataset.mode; for (const x of $('room-mode').children) x.setAttribute('aria-checked', x === b); };
+
 /* ---------- 단추와 손길 ---------- */
 function unlockAudio() { snd.unlock(); snd.setVolume('music', save.opts.music / 100); snd.setVolume('sfx', save.opts.sfx / 100); snd.voiceMode = save.opts.voice; snd.startMusic(); }
 $('go-seven').onclick = () => { unlockAudio(); snd.click(); openTables('seven'); };
@@ -852,7 +1076,7 @@ $('menu-rules').onclick = () => { snd.click(); ui.openSheet('sheet-rules'); };
 $('menu-quit').onclick = () => { snd.click(); ui.closeSheet('sheet-menu'); toTitle(); };
 function openMenu() {
   $('opt-music').value = save.opts.music; $('opt-sfx').value = save.opts.sfx; $('opt-voice').value = save.opts.voice; $('opt-speed').value = String(save.opts.speed); $('opt-quality').value = save.opts.quality;
-  $('menu-quit').hidden = !T;
+  $('menu-quit').hidden = !T; $('menu-quit').textContent = T && T.multi ? '방 나가기' : '테이블 떠나기'; $('menu-title').textContent = T && T.multi ? '메뉴' : '잠깐 멈춤'; $('opt-speed').parentNode.hidden = !!(T && T.multi);
   ui.openSheet('sheet-menu');
 }
 $('opt-music').oninput = e => { save.opts.music = +e.target.value; snd.setVolume('music', save.opts.music / 100); persist(); };
@@ -880,7 +1104,7 @@ function tapAt(e) {
     return;
   }
   if (view.z > 1.01) return; // 키운 화면에서는 이미 가까이 보고 있으니 얼굴 살피기를 켜지 않는다
-  const s = pointerSeat(e, [1, 2, 3].map(k => ({ key: k, pos: headOf(k) })), Math.max(34, pxPerM(cam.pos.distanceTo(headOf(2))) * 0.2));
+  const s = pointerSeat(e, opps().map(k => ({ key: k, pos: headOf(k) })), Math.max(34, pxPerM(cam.pos.distanceTo(headOf(2))) * 0.2));
   if (s) stare(s);
 }
 /* 한 손가락: 살짝 누르면 고르기·살피기, 키운 화면에서는 끌어서 옮기기. 두 손가락: 벌려서 키우기 */
@@ -924,9 +1148,10 @@ $('btn-zoom').onclick = () => { snd.click(); resetView(); };
 /* ---------- 매 프레임 ---------- */
 function placeHud() {
   if (!T) return;
-  for (let s = 1; s <= 3; s++) {
+  for (let s = 1; s < N; s++) {
     const head = headOf(s), a = toScreen(V(head.x, head.y + 0.2, head.z)), f = seatFwd(s), b = toScreen(V(head.x + f.x * 0.16, 0.33, head.z + f.z * 0.16));
-    ui.placePlate(s, a.x, a.y, a.ok); ui.placeBadge(s, b.x, b.y, b.ok);
+    ui.placePlate(s, a.x, a.y, a.ok, N > 4 && portrait && s % 2 === 0); // 세로 화면의 다섯 사람: 이름표를 엇갈려 두 층으로
+    ui.placeBadge(s, b.x, b.y, b.ok);
     const top = toScreen(V(head.x, head.y + 0.17, head.z)); ui.placeBubble(s, top.x, top.y);
   }
   const mb = portrait ? toScreen(betPos(0)) : toScreen(betPos(0).setY(0.1)); // 세로 화면: 건 칩 바로 아래. 위쪽은 판돈 글자 자리다
@@ -940,17 +1165,17 @@ function placeHud() {
     }
   }
   // 오래 기다리게 하면 한마디 듣는다
-  if (R && R.waitSince && !R.nagged && clock.real - R.waitSince > 16) { R.nagged = true; const k = pick([1, 2, 3].filter(x => !R.folded[x])); if (k) say(k, 'slow'); }
+  if (R && R.waitSince && !R.nagged && clock.real - R.waitSince > 16) { R.nagged = true; const k = pick(opps().filter(x => !R.folded[x] && !isHuman(x))); if (k) say(k, 'slow'); }
 }
 
 let last = performance.now(), slow = 0, fpsT = 0, fpsN = 0;
 function frame(now) {
   const dtReal = Math.min(0.05, (now - last) / 1000); last = now;
-  const paused = T && ui.anySheet();
+  const paused = T && !T.multi && ui.anySheet(); // 함께할 때는 멈출 수 없다
   const dt = paused ? 0 : tickClock(dtReal);
   tickCam(dtReal);
   const cdt = Math.min(dt, 0.1);
-  for (let s = 1; s <= 3; s++) { const c = seated[s]; if (c) { c.gazeTarget.copy(stage.camera.position); c.update(cdt); } }
+  for (let s = 1; s < N; s++) { const c = seated[s]; if (c) { c.gazeTarget.copy(stage.camera.position); c.update(cdt); } }
   if (!paused) lifeTick();
   cards.tick(dtReal, stage.time); chips.tick(); fx.update(paused ? 0 : dtReal, stage.time, stage.camera, stage.height * stage.renderer.getPixelRatio() * view.z);
   stage.update(dtReal);
@@ -966,20 +1191,22 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
-addEventListener('resize', () => { layoutCamera(); if (T && R) for (let s = 0; s <= 3; s++) { relayout(s, 0.2); chips.setPile('s' + s, T.game.players[s].chips, stackPos(s), 'stack', seatFwd(s)); } });
+addEventListener('resize', () => { layoutCamera(); if (T && T.multi && !R) setStacks(); if (T && R) for (let s = 0; s < N; s++) { relayout(s, 0.2); chips.setPile('s' + s, T.game.players[s].chips, stackPos(s), 'stack', seatFwd(s)); } });
 
 /* 시험과 구경을 위한 문 */
 const M7 = (window.M7 = {
   ready: false, stage, cards, chips, fx, snd, ui, cam, save, clock, THREE,
   get T() { return T; }, get R() { return R; }, get seated() { return seated; },
-  startTable, toTitle, camTo, stare, view, zoomAt, resetView,
+  startTable, toTitle, camTo, stare, view, zoomAt, resetView, enterRoom, me, get room() { return room; },
   state() {
     const g = T && T.game;
-    return { screen: !T ? 'title' : !$('sheet-result').hidden ? 'result' : 'table', mode: T && T.mode, table: T ? T.idx + 1 : 0, hand: g ? g.handNo : 0, street: g ? g.street : 0, pot: g ? g.pot : 0, chips: g ? g.players.map(p => p.chips) : [], phase: R ? R.phase : '', buttons: [...$('actions').children].map(b => b.textContent), picking: !!picker };
+    return { screen: !T ? 'title' : T.multi ? 'room' : !$('sheet-result').hidden ? 'result' : 'table', mode: T && T.mode, table: T ? T.idx + 1 : 0, hand: g ? g.handNo : 0, street: g ? g.street : 0, pot: g ? g.pot : 0, chips: g ? g.players.map(p => p.chips) : [], phase: R ? R.phase : '', buttons: [...$('actions').children].map(b => b.textContent), picking: !!picker };
   },
 });
 
 ui.showHud(false);
 await toTitle();
 requestAnimationFrame(frame);
-if (qs.has('table')) startTable(qs.get('mode') === 'hilo' ? 'hilo' : 'seven', clamp((+qs.get('table') || 1) - 1, 0, TABLES.length - 1));
+if (isCode(qs.get('room')) && roomsReady) {
+  if (AUTO) { me.name = qs.get('name') || '시험'; enterRoom(qs.get('room')); } else openRoomSheet(qs.get('room'));
+} else if (qs.has('table')) startTable(qs.get('mode') === 'hilo' ? 'hilo' : 'seven', clamp((+qs.get('table') || 1) - 1, 0, TABLES.length - 1));
