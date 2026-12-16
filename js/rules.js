@@ -57,6 +57,9 @@ function low5(c) {
   let s = cat;
   const order = cat === 0 || cat === 5 || cat === 4 || cat === 8 ? rs : groups.map(g => g[0]).concat([0, 0, 0]).slice(0, 5);
   for (const v of order) s = s * 16 + v;
+  // 숫자가 모두 같으면 가장 높은 카드의 무늬로 가린다. 높은 패와 거꾸로 클로버가 가장 좋다 (♣ > ♥ > ♦ > ♠)
+  const topRank = Math.max(...rs);
+  s = s * 4 + Math.min(...c.filter(x => (rankOf(x) === 14 ? 1 : rankOf(x)) === topRank).map(suitPower));
   return { score: s, cat, top: rs[0], ranks: rs };
 }
 
@@ -127,7 +130,8 @@ export function openScore(cards) {
 
 /* 판돈 나누기.
    players: [{ idx, total(이번 판에 낸 돈), folded, cards, declare('high' | 'low' | 'swing') }]
-   돌려주는 값: { pay: Map(idx → 받는 돈), pots: [{ amount, eligible, shares: [{ idx, amount, side }] }], hi, lo } */
+   돌려주는 값: { pay: Map(idx → 받는 돈), pots: [{ amount, eligible, shares: [{ idx, amount, side }], note }], hi, lo }
+   올인으로 판돈이 여러 덩이가 되면 덩이마다 그 덩이에 돈을 건 사람끼리 따로 겨룬다 */
 export function settle(players, mode) {
   const live = players.filter(p => !p.folded);
   const hi = new Map(), lo = new Map();
@@ -142,6 +146,7 @@ export function settle(players, mode) {
     prev = L;
     if (amount <= 0 || !elig.length) continue;
     const shares = [];
+    let note = '';
     const give = (ids, amt, side) => { // 같은 점수면 똑같이 나누고, 남는 칩은 앞사람부터
       const each = Math.floor(amt / ids.length); let rest = amt - each * ids.length;
       for (const id of ids) { const a = each + (rest-- > 0 ? 1 : 0); shares.push({ idx: id, amount: a, side }); pay.set(id, pay.get(id) + a); }
@@ -151,17 +156,24 @@ export function settle(players, mode) {
     if (elig.length === 1) give([elig[0].idx], amount, 'back');            // 아무도 받지 않은 돈은 건 사람에게 돌아간다
     else if (mode !== 'hilo') give(bestHigh(elig), amount, 'all');
     else {
-      const hs = elig.filter(p => p.declare !== 'low'), ls = elig.filter(p => p.declare !== 'high');
-      // 스윙은 양쪽을 모두 이겨야 한다. 한쪽이라도 지면 빈손이다
-      const okSwing = elig.filter(p => p.declare === 'swing' && bestHigh(hs).includes(p.idx) && bestLow(ls).includes(p.idx)).map(p => p.idx);
-      const failed = new Set(elig.filter(p => p.declare === 'swing' && !okSwing.includes(p.idx)).map(p => p.idx));
-      const H = hs.filter(p => !failed.has(p.idx)), Lo = ls.filter(p => !failed.has(p.idx));
-      if (H.length && Lo.length) { const half = Math.ceil(amount / 2); give(bestHigh(H), half, 'high'); give(bestLow(Lo), amount - half, 'low'); }
-      else if (H.length) give(bestHigh(H), amount, 'high');
-      else if (Lo.length) give(bestLow(Lo), amount, 'low');
-      else give(bestHigh(elig), amount, 'high');
+      const hs = elig.filter(p => p.declare !== 'low'), ls = elig.filter(p => p.declare !== 'high'); // 하이를 겨루는 사람, 로우를 겨루는 사람 (스윙은 양쪽)
+      const sw = elig.filter(p => p.declare === 'swing');
+      const split = (H, Lo) => { const half = Math.ceil(amount / 2); give(bestHigh(H), half, 'high'); give(bestLow(Lo), amount - half, 'low'); };
+      const scoop = sw.find(p => bestHigh(hs).includes(p.idx) && bestLow(ls).includes(p.idx));
+      if (scoop) { note = 'swing-win'; split([scoop], [scoop]); }                 // 스윙이 양쪽을 다 이기면 혼자 다 가진다
+      else if (sw.length >= 2) { note = 'swing-none'; split(hs, ls); }            // 스윙이 여럿인데 아무도 못 이기면 가장 좋은 하이와 가장 좋은 로우가 나눈다
+      else if (sw.length === 1) {
+        // 스윙이 한쪽이라도 지면 승부에서 빠지고, 스윙을 이긴 사람이 판돈을 다 가진다. 양쪽에서 다 졌으면 이긴 두 사람이 반씩
+        const s = sw[0], hb = hs.filter(p => hi.get(p.idx).score > hi.get(s.idx).score), lb = ls.filter(p => lo.get(p.idx).score < lo.get(s.idx).score);
+        if (hb.length && lb.length) { note = 'swing-lost-both'; split(hb, lb); }
+        else if (hb.length) { note = 'swing-lost-high'; give(bestHigh(hb), amount, 'high'); }
+        else { note = 'swing-lost-low'; give(bestLow(lb), amount, 'low'); }
+      }
+      else if (hs.length && ls.length) split(hs, ls);
+      else if (hs.length) give(bestHigh(hs), amount, 'high');                     // 한쪽만 선언됐으면 그쪽이 다 가진다
+      else give(bestLow(ls), amount, 'low');
     }
-    pots.push({ amount, eligible: elig.map(p => p.idx), shares });
+    pots.push({ amount, eligible: elig.map(p => p.idx), shares, note });
   }
   return { pay, pots, hi, lo };
 }

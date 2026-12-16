@@ -596,6 +596,8 @@ const H = {
     }
     camTo('home');
     await wait(0.35);
+    const why = settleNote(res);
+    if (why) ui.toast(why, 5);
     await payout(res, win, me);
   },
 
@@ -631,6 +633,21 @@ const H = {
 };
 
 /* 판돈이 이긴 사람에게 간다 */
+/* 판돈이 왜 그렇게 나뉘었는지 한 줄로: 스윙의 성패와, 올인으로 판돈이 나뉜 경우 */
+function settleNote(res) {
+  const real = res.pots.filter(p => p.shares.some(sh => sh.side !== 'back'));
+  const text = {
+    'swing-win': '스윙 성공: 하이와 로우를 모두 이겨 판돈을 다 가져갑니다',
+    'swing-lost-high': '스윙이 하이에서 져서, 이긴 하이가 판돈을 다 가져갑니다',
+    'swing-lost-low': '스윙이 로우에서 져서, 이긴 로우가 판돈을 다 가져갑니다',
+    'swing-lost-both': '스윙이 양쪽에서 다 져서, 이긴 하이와 로우가 반씩 나눕니다',
+    'swing-none': '양쪽을 다 이긴 스윙이 없어, 가장 좋은 하이와 로우가 반씩 나눕니다',
+  };
+  const out = [], first = real.find(p => p.note);
+  if (first) out.push(text[first.note]);
+  if (real.length > 1) out.push('올인이 있어, 건 만큼씩 판돈을 따로 계산했습니다');
+  return out.join(' · ');
+}
 async function payout(res, win, shownMe, byFold = false) {
   const g = T.game, mine = win.get(0)?.amount || 0, net = res.net[0] ?? 0;
   const winners = [...win.keys()], others = winners.filter(s => s !== 0).map(s => seated[s].def.name).join(' · ');

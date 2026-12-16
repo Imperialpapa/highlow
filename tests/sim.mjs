@@ -36,7 +36,7 @@ ok(evalLow(C('s8 d7 h5 c3 s2')).score < evalLow(C('sA dA h3 c4 s5')).score, '8�
     const ea = evalHigh(a), eb = evalHigh(b), fa = fastHigh(a), fb = fastHigh(b);
     if (ea.cat !== eb.cat && Math.sign(ea.score - eb.score) !== Math.sign(fa - fb)) bad++;
     const la = evalLow(a), lb = evalLow(b), ga = fastLow(a), gb = fastLow(b);
-    if (la.cat === 0 && lb.cat === 0 && Math.sign(la.score - lb.score) !== Math.sign(ga - gb)) badLow++;
+    if (la.cat === 0 && lb.cat === 0 && Math.sign(Math.floor(la.score / 4) - Math.floor(lb.score / 4)) !== Math.sign(ga - gb)) badLow++; // 끝자리(무늬)는 빼고 숫자만 견준다
   }
   ok(bad === 0, '빠른 높은 패 어림이 어긋남: ' + bad); ok(badLow <= 40, '빠른 로우 어림이 많이 어긋남: ' + badLow);
   console.log('  빠른 어림 어긋남 — 높은 패', bad, '/ 로우', badLow, '(4000쌍)');
@@ -55,7 +55,7 @@ ok(evalLow(C('s8 d7 h5 c3 s2')).score < evalLow(C('sA dA h3 c4 s5')).score, '8�
     { idx: 1, total: 100, folded: false, cards: C('sA d2 h3 c4 s6 d9 cK'), declare: 'low' },
     { idx: 2, total: 100, folded: false, cards: C('sQ dQ h7 c8 s9 d2 c3'), declare: 'swing' },
   ], 'hilo');
-  ok(h.pay.get(0) === 150 && h.pay.get(1) === 150 && h.pay.get(2) === 0, '하이로우 반반, 진 스윙은 빈손: ' + JSON.stringify([...h.pay]));
+  ok(h.pay.get(0) === 150 && h.pay.get(1) === 150 && h.pay.get(2) === 0 && h.pots[0].note === 'swing-lost-both', '스윙이 양쪽에서 다 지면 이긴 하이와 로우가 반씩: ' + JSON.stringify([...h.pay]));
   const a = settle([
     { idx: 0, total: 100, folded: false, cards: C('sA dA hA c4 s5 d9 cK'), declare: 'high' },
     { idx: 1, total: 100, folded: false, cards: C('sK dK h3 c4 s6 d9 c2'), declare: 'high' },
@@ -66,7 +66,53 @@ ok(evalLow(C('s8 d7 h5 c3 s2')).score < evalLow(C('sA dA h3 c4 s5')).score, '8�
     { idx: 1, total: 100, folded: false, cards: C('sK dK h3 c4 s7 d9 c2'), declare: 'high' },
     { idx: 2, total: 100, folded: false, cards: C('s8 d7 h5 c3 s2 dJ cQ'), declare: 'low' },
   ], 'hilo');
-  ok(s.pay.get(0) === 300, '스윙이 양쪽을 다 이기면 전부: ' + JSON.stringify([...s.pay]));
+  ok(s.pay.get(0) === 300 && s.pots[0].note === 'swing-win', '스윙이 양쪽을 다 이기면 전부: ' + JSON.stringify([...s.pay]));
+  // 스윙이 한쪽에서만 지면 스윙을 이긴 사람이 판돈을 다 가진다 (스윙에게 진 반대쪽은 받지 못한다)
+  const SW_HI = 'sK dK hK c9 s8 d7 c2', SW_LO = 's6 d6 h9 c4 s3 d2 cA';   // K 트리플 / K탑,  6 원페어 / 6탑
+  const HI_Q = 'sQ dQ h3 c5 h7 dJ cT', HI_K = 'sA dA h3 c5 h7 dJ cT', LO_8 = 'h8 c7 h5 c3 sA dJ cQ'; // Q 원페어, A 원페어, 8탑
+  const lowWins = settle([
+    { idx: 0, total: 100, folded: false, cards: C(SW_HI), declare: 'swing' },
+    { idx: 1, total: 100, folded: false, cards: C(HI_Q), declare: 'high' },
+    { idx: 2, total: 100, folded: false, cards: C(LO_8), declare: 'low' },
+  ], 'hilo');
+  ok(lowWins.pay.get(2) === 300 && lowWins.pay.get(1) === 0 && lowWins.pay.get(0) === 0 && lowWins.pots[0].note === 'swing-lost-low', '스윙이 로우에서만 지면 로우가 다 가진다: ' + JSON.stringify([...lowWins.pay]));
+  const highWins = settle([
+    { idx: 0, total: 100, folded: false, cards: C(SW_LO), declare: 'swing' },
+    { idx: 1, total: 100, folded: false, cards: C(HI_K), declare: 'high' },
+    { idx: 2, total: 100, folded: false, cards: C(LO_8), declare: 'low' },
+  ], 'hilo');
+  ok(highWins.pay.get(1) === 300 && highWins.pay.get(2) === 0 && highWins.pay.get(0) === 0 && highWins.pots[0].note === 'swing-lost-high', '스윙이 하이에서만 지면 하이가 다 가진다: ' + JSON.stringify([...highWins.pay]));
+  // 스윙이 둘인데 아무도 양쪽을 못 이기면 가장 좋은 하이와 가장 좋은 로우가 나눈다
+  const two = settle([
+    { idx: 0, total: 100, folded: false, cards: C(SW_HI), declare: 'swing' },
+    { idx: 1, total: 100, folded: false, cards: C(SW_LO), declare: 'swing' },
+    { idx: 2, total: 100, folded: false, cards: C(HI_Q), declare: 'high' },
+  ], 'hilo');
+  ok(two.pay.get(0) === 150 && two.pay.get(1) === 150 && two.pay.get(2) === 0 && two.pots[0].note === 'swing-none', '스윙 둘이 서로 한쪽씩: ' + JSON.stringify([...two.pay]));
+  // 올인이 끼면 덩이마다 따로: 적게 건 로우가 스윙을 이기면 자기 몫의 덩이만, 그 위의 덩이는 남은 둘의 승부
+  const side = settle([
+    { idx: 0, total: 500, folded: false, cards: C(SW_HI), declare: 'swing' },
+    { idx: 1, total: 500, folded: false, cards: C(HI_Q), declare: 'high' },
+    { idx: 2, total: 120, folded: false, cards: C(LO_8), declare: 'low' },
+  ], 'hilo');
+  ok(side.pay.get(2) === 360 && side.pay.get(0) === 760 && side.pay.get(1) === 0, '올인한 로우가 스윙을 이긴 판: ' + JSON.stringify([...side.pay]));
+  // 내가 적게 걸고 스윙에 성공하면 내 몫의 덩이만 받고, 나머지는 남은 사람끼리
+  const short = settle([
+    { idx: 0, total: 120, folded: false, cards: C('s6 d6 h6 c4 s3 d2 cA'), declare: 'swing' },
+    { idx: 1, total: 500, folded: false, cards: C('sK dK h3 c4 s7 d9 c2'), declare: 'high' },
+    { idx: 2, total: 500, folded: false, cards: C('s8 d7 h5 c3 s2 dJ cQ'), declare: 'low' },
+  ], 'hilo');
+  ok(short.pay.get(0) === 360 && short.pay.get(1) === 380 && short.pay.get(2) === 380, '적게 건 스윙의 성공: ' + JSON.stringify([...short.pay]));
+  // 로우 동점은 가장 높은 카드의 무늬로: 클로버가 가장 좋다
+  ok(evalLow(C('c9 d7 h5 s3 d2')).score < evalLow(C('s9 h7 d5 c3 h2')).score, '로우 동점: 클로버 9가 스페이드 9를 이긴다');
+  ok(evalLow(C('h9 d7 h5 s3 d2')).score < evalLow(C('d9 h7 d5 c3 h2')).score, '로우 동점: 하트 9가 다이아 9를 이긴다');
+  ok(evalLow(C('s8 d7 h5 s3 d2')).score < evalLow(C('c9 h7 d5 c3 h2')).score, '로우: 무늬보다 숫자가 먼저다');
+  const tie = settle([
+    { idx: 0, total: 100, folded: false, cards: C('s9 h7 d5 c3 h2 hK cK'), declare: 'low' },
+    { idx: 1, total: 100, folded: false, cards: C('c9 d7 h5 s3 d2 sK dK'), declare: 'low' },
+    { idx: 2, total: 100, folded: false, cards: C('sA dA hA c4 s5 dJ cQ'), declare: 'high' },
+  ], 'hilo');
+  ok(tie.pay.get(1) === 150 && tie.pay.get(0) === 0 && tie.pay.get(2) === 150, '같은 9탑이면 클로버 9 쪽이 로우 절반을 다 가진다: ' + JSON.stringify([...tie.pay]));
 }
 ok(openScore(C('s9 d9')) > openScore(C('sA dK')), '펼친 패: 원페어 > A K');
 ok(openScore(C('sA')) > openScore(C('dA')), '펼친 패: 스페이드 A > 다이아 A');
