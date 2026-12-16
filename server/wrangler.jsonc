@@ -1,4 +1,8 @@
 // 미드나잇 세븐 방 서버 — Cloudflare Workers 설정
+// main에 push하면 Cloudflare Workers Builds가 자동으로 배포한다 (대시보드: midnight7 > Settings > Builds, Root directory는 server).
+// 화면만 고쳤을 때 열려 있는 방이 끊기지 않도록, Build watch paths에는 이 폴더와 서버가 쓰는 js 파일만 적어 두었다:
+//   server/*, js/ai.js, js/cast.js, js/engine.js, js/lines.js, js/rules.js, js/tells.js, js/util.js
+// table.js가 다른 js 파일을 새로 쓰게 되면 대시보드의 목록에도 더해야 한다.
 {
 	"$schema": "node_modules/wrangler/config-schema.json",
 	"name": "midnight7",
