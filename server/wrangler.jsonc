@@ -3,6 +3,8 @@
 // 화면만 고쳤을 때 열려 있는 방이 끊기지 않도록, Build watch paths에는 이 폴더와 서버가 쓰는 js 파일만 적어 두었다:
 //   server/*, js/ai.js, js/cast.js, js/engine.js, js/lines.js, js/rules.js, js/tells.js, js/util.js
 // table.js가 다른 js 파일을 새로 쓰게 되면 대시보드의 목록에도 더해야 한다.
+// Root directory가 비면 저장소 맨 위의 게임 화면이 방 서버를 덮어쓰는데도 빌드는 성공으로 나온다.
+// 배포한 뒤에는 서버 주소가 "미드나잇 세븐 방 서버입니다."로 답하는지 본다. 되살리려면 이 폴더에서 npm run deploy.
 {
 	"$schema": "node_modules/wrangler/config-schema.json",
 	"name": "midnight7",
