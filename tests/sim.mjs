@@ -4,7 +4,8 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { evalHigh, evalLow, settle, CAT, openScore, cardStr } from '../js/rules.js';
 import { Game } from '../js/engine.js';
-import { fastHigh, fastLow, estimate, chooseStart } from '../js/ai.js';
+import { fastHigh, fastLow, estimate, chooseStart, decide, worth } from '../js/ai.js';
+import { CAST, CAST_IDS } from '../js/cast.js';
 import { seeded } from '../js/util.js';
 
 let fails = 0;
@@ -161,9 +162,75 @@ async function play({ mode, size = 4, startCards = 4, count, seed, rest = false 
   console.log(`  ${id}: ${hands}판, 다이로 끝남 ${folds}, 승부 ${shows}, 다시 채움 ${rebuys}, 가장 큰 판 ${maxPot}, ${Date.now() - t0}ms\n    행동 ${JSON.stringify(acts)}${mode === 'hilo' ? ' 선언 ' + JSON.stringify(declares) : ''}`);
 }
 
+/* AI의 판단. 씨앗이 정해져 있어 같은 코드면 늘 같은 결과가 나온다 */
+const L4 = (toCall, pot) => [...(toCall ? [{ kind: 'die', cost: 0 }, { kind: 'call', cost: toCall }] : [{ kind: 'check', cost: 0 }]), { kind: 'half', cost: toCall + Math.floor((pot + toCall) / 2) }, { kind: 'full', cost: toCall + pot + toCall }];
+function ai() {
+  const base = { mode: 'seven', street: 6, mine: C('sK dK h9 c4 s2 d7'), dead: [], opps: [{ seat: 1, open: C('hQ cT d8 s5'), chips: 20000 }], pot: 3000, toCall: 1000, chips: 20000, ante: 100, legal: L4(1000, 3000), hist: [] };
+  const mean = (ctx, i, n = 40) => { let v = 0; for (let k = 0; k < n; k++) v += worth(ctx, seeded(k + 1))[i]; return v / n; }; // i번째 행동의 기대 이익
+  const act = (kind, cost, pot, street) => ({ seat: 1, street, kind, cost, pot, live: 2 });
+  // 남의 베팅을 읽는다: 같은 카드라도 줄곧 크게 올린 사람에게 콜하는 것은 체크만 한 사람에게 콜하는 것보다 값이 낮다
+  const shy = mean({ ...base, hist: [act('check', 0, 1000, 4), act('check', 0, 1000, 5)] }, 1), none = mean(base, 1), wild = mean({ ...base, hist: [act('raise', 1000, 1000, 4), act('raise', 2000, 2000, 5), act('raise', 3000, 3000, 6)] }, 1);
+  ok(shy > none && none > wild + 300, `베팅 읽기: 체크한 사람 ${shy.toFixed(0)}, 모를 때 ${none.toFixed(0)}, 크게 올린 사람 ${wild.toFixed(0)}`);
+  // 늘 올리는 사람의 올림은 덜 믿고, 좀처럼 안 올리던 사람의 올림은 더 믿는다
+  const raised = [act('raise', 2000, 2000, 5), act('raise', 3000, 3000, 6)], [rare, usual, often] = [0.05, 0.33, 0.95].map(w => mean({ ...base, hist: raised, opps: [{ ...base.opps[0], wild: w }] }, 1));
+  ok(often > usual + 150 && usual > rare + 50, `올리는 버릇: 드물게 ${rare.toFixed(0)}, 보통 ${usual.toFixed(0)}, 늘 ${often.toFixed(0)}`);
+  // 칩이 거의 없는 상대에게는 크게 올려도 그 사람이 낼 수 있는 만큼만 셈한다
+  const poor = { ...base, toCall: 0, legal: L4(0, 3000), mine: C('sK dK hK cK s2 d7'), opps: [{ ...base.opps[0], chips: 200 }] };
+  ok(Math.abs(mean(poor, 1) - mean(poor, 2)) < 60, `칩이 없는 상대에게는 하프와 풀이 같다: ${mean(poor, 1).toFixed(0)}, ${mean(poor, 2).toFixed(0)}`);
+  ok(mean({ ...poor, opps: base.opps }, 2) > mean(poor, 2) + 100, '칩이 많은 상대에게는 크게 걸수록 더 번다');
+  // 이길 패는 접지 않고, 질 패로 큰돈을 따라가지 않는다. 느낌은 패와 맞다
+  const last = { ...base, street: 7, pot: 6000, toCall: 3000, legal: L4(3000, 6000), hist: [act('raise', 1500, 1500, 5), act('raise', 3000, 3000, 7)] };
+  const tally = (ctx, id) => { const n = { die: 0, call: 0, up: 0, strong: 0, weak: 0, bluff: 0 }; for (let k = 0; k < 60; k++) { const d = decide(ctx, { ...CAST[id].play, tilt: 0 }, seeded(k + 7)); n[d.kind === 'die' || d.kind === 'call' ? d.kind : 'up']++; n[d.mind.strength]++; if (d.mind.bluff) n.bluff++; } return n; };
+  for (const id of CAST_IDS) {
+    const nuts = tally({ ...last, mine: C('sK dK hK cK s2 d7 c3') }, id), junk = tally({ ...last, mine: C('sJ d9 h4 c3 s2 d7 c6') }, id);
+    ok(nuts.die === 0 && nuts.strong === 60, `${CAST[id].name}: 포카드로 접거나 약하다고 느꼈다 ${JSON.stringify(nuts)}`);
+    ok(junk.die + junk.up === 60 && junk.weak === 60 && junk.bluff === junk.up && junk.die > 30, `${CAST[id].name}: 아무것도 없는 패로 콜하거나 느낌이 다르다 ${JSON.stringify(junk)}`);
+  }
+  // 가진 것을 다 거는 아슬아슬한 콜: 여럿이 있으면 몸을 사리고, 테이블에 둘만 남으면 과감해진다
+  const edge = { ...base, street: 7, mine: C('sK dK h9 c4 s2 d7 h3'), pot: 24000, toCall: 20000, legal: [{ kind: 'die', cost: 0 }, { kind: 'call', cost: 20000 }] }, six = tally({ ...edge, table: 6 }, 'han'), duo = tally({ ...edge, table: 2 }, 'han');
+  ok(duo.call > six.call + 15, `아슬아슬한 콜: 여섯일 때 ${six.call}번, 둘일 때 ${duo.call}번 (60번 가운데)`);
+  console.log(`  콜의 값: 체크만 한 사람 ${shy.toFixed(0)}, 크게 올린 사람 ${wild.toFixed(0)} · 드물게 올리던 사람 ${rare.toFixed(0)}, 늘 올리던 사람 ${often.toFixed(0)}`);
+}
+
+/* 인물의 성격이 드러나는지, 남의 덮은 카드를 보지 않는지. 여섯 인물이 함께 친다 */
+async function cast(mode) {
+  const rng = seeded(mode === 'hilo' ? 97 : 91), n = Object.fromEntries(CAST_IDS.map(id => [id, { act: 0, die: 0, up: 0, bluff: 0 }])); let leak = 0, pot = 0, hot = 0;
+  const game = new Game({ mode, ante: 100, rng, seats: CAST_IDS.map(id => ({ name: id, chips: 20000, brain: { ...CAST[id].play, tilt: 0 } })) });
+  const on = async (type, d) => {
+    if (type === 'turn') {
+      const p = game.players[d.seat], ctx = game.aiCtx(p), hid = new Set(game.players.filter(o => o !== p).flatMap(o => [...o.cards.filter(c => !c.up).map(c => c.id), ...(o.discard === null ? [] : [o.discard])]));
+      if ([...ctx.mine, ...ctx.dead, ...ctx.opps.flatMap(o => o.open)].some(id => hid.has(id)) || ctx.opps.some(o => Object.keys(o).join() !== 'seat,open,chips,wild')) leak++;
+      if (ctx.pot !== game.pot) pot++; // 모두 칩이 넉넉하므로 판돈 전체를 겨룬다
+    }
+    if (type === 'streetEnd' && d.street === 4 && game.players.some(p => p.total > 5000)) hot++;
+    if (type === 'act') { const x = n[CAST_IDS[d.seat]]; x.act++; if (d.raised) x.up++; if (d.mind.bluff) x.bluff++; if (d.kind === 'die') x.die++; }
+  };
+  for (let h = 0; h < 260; h++) { for (const p of game.players) p.chips = 20000; await game.playHand({ on }); }
+  const wild = id => { const h = game.players[CAST_IDS.indexOf(id)].habit; return h.up / h.n; }; ok(wild('jay') > wild('han') + 0.15 && wild('baek') > wild('sodam') + 0.15, `${mode}: 자주 올리는 사람의 버릇이 기억되지 않는다`);
+  ok(leak === 0, `${mode}: AI에게 남의 덮은 카드가 넘어갔다 (${leak}번)`); ok(pot === 0, `${mode}: 겨룰 수 있는 판돈이 다르다 (${pot}번)`);
+  ok(hot < 260 * 0.06, `${mode}: 첫 베팅에 칩의 4분의 1 넘게 거는 사람이 나온 판이 많다 (260판에 ${hot}판)`);
+  const p = (id, k) => n[id][k] / n[id].act, both = (k, f, ...ids) => f(...ids.map(id => p(id, k)));
+  ok(both('up', Math.min, 'jay', 'baek') > both('up', Math.max, 'han', 'sodam') * 1.5, `${mode}: 제이와 백 사장이 한 선생과 소담보다 자주 올린다`);
+  ok(p('han', 'die') > both('die', Math.max, 'jay', 'baek'), `${mode}: 한 선생이 제이와 백 사장보다 자주 접는다`);
+  ok(both('bluff', Math.min, 'jay', 'baek') > both('bluff', Math.max, 'han', 'sodam') * 3, `${mode}: 허풍은 제이와 백 사장의 버릇이다`);
+  console.log(`  ${mode} 인물별 올림·다이·허풍(%): ` + CAST_IDS.map(id => `${CAST[id].name} ${['up', 'die', 'bluff'].map(k => (100 * p(id, k)).toFixed(0)).join('/')}`).join(' · '));
+}
+
+/* 무조건 따라오는 사람에게서 돈을 따는지. 여기서 지면 크게 잘못된 것이다 */
+async function caller() {
+  let net = 0; const hands = 500, rng = seeded(5);
+  const game = new Game({ mode: 'seven', ante: 100, rng, seats: CAST_IDS.map((id, i) => ({ name: id, chips: 20000, human: i === 0, brain: { ...CAST[id].play, tilt: 0 } })) });
+  for (let h = 0; h < hands; h++) {
+    for (const p of game.players) p.chips = 20000;
+    const res = await game.playHand({ on: async () => {}, choose: async (seat, kind, d) => (kind === 'start' ? chooseStart(d.cards, 'seven', { skill: 0.6, aggr: 0.5 }, rng) : { kind: d.toCall > 0 ? 'call' : 'check' }) }); net += res.net[0];
+  }
+  ok(net < 0, `무조건 따라오는 사람이 AI에게서 땄다: 한 판에 ${(net / hands / 100).toFixed(1)}배`);
+  console.log(`  무조건 따라오는 사람: 한 판에 참가비의 ${(net / hands / 100).toFixed(1)}배`);
+}
+
 const sizes = async (mode, startCards, seed) => { for (const size of [2, 3, 5, 6]) await play({ mode, size, startCards, count: 120, seed: seed + size, rest: size > 2 }); };
 const PARTS = {
-  rules,
+  rules, ai, castSeven: () => cast('seven'), castHilo: () => cast('hilo'), caller,
   seven: () => play({ mode: 'seven', count: 1500, seed: 11 }), hilo: () => play({ mode: 'hilo', count: 1500, seed: 23 }),
   seven3: () => play({ mode: 'seven', startCards: 3, count: 800, seed: 31 }), hilo3: () => play({ mode: 'hilo', startCards: 3, count: 800, seed: 43 }),
   sizesSeven: () => sizes('seven', 4, 51), sizesHilo: () => sizes('hilo', 4, 61), sizesSeven3: () => sizes('seven', 3, 71), sizesHilo3: () => sizes('hilo', 3, 81),

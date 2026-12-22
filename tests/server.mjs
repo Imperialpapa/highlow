@@ -91,14 +91,16 @@ const parts = {
   /* 시작 칩을 200으로 줄여 금방 바닥나게 한다 (server를 DEV로 켰을 때만) */
   async '칩이 떨어지면'() {
     const seen = { more: 0, alone: 0 };
-    const play = async k => {
-      const { code } = await post('/rooms', { size: 2, cards: 3, start: 200 }), g = new Guest('준영', Guest.allIn).enter(code);
-      if (!(await until(() => g.asks('more').length && g.asks('alone').length && g.evs('refill').length && g.evs('enter').length, 40000, `방 ${k}: 둘 다 겪기`))) return;
-      seen.more += g.asks('more').length; seen.alone += g.asks('alone').length;
-      const r = g.evs('refill')[0], out = g.evs('out')[0], e = g.evs('enter')[0], at = m => g.log.indexOf(m);
-      ok(g.asks('more')[0].d.chips === 200 && r.st.p[0][0] === 200, `방 ${k}: 계속하겠다고 하면 새 칩을 받는다`);
-      ok(out.d.seats[0] === 1 && at(out) < at(g.asks('alone')[0]) && at(g.asks('alone')[0]) < at(e) && e.st.p[1][0] === 200, `방 ${k}: AI는 아웃되고, 부르면 새 상대가 앉는다`);
-      await g.leave();
+    /* 내가 먼저 바닥날지 AI가 먼저 바닥날지는 카드에 달렸다. 둘 다 두 번씩 볼 때까지 새 방을 연다 */
+    const play = async () => {
+      for (let i = 0; i < 12 && (seen.more < 2 || seen.alone < 2); i++) {
+        const { code } = await post('/rooms', { size: 2, cards: 3, start: 200 }), g = new Guest('준영', Guest.allIn).enter(code), at = m => g.log.indexOf(m);
+        if (!(await until(() => g.evs('refill').length || g.evs('enter').length, 40000, '한쪽이 바닥나기'))) return;
+        const r = g.evs('refill')[0], out = g.evs('out')[0], e = g.evs('enter')[0];
+        if (r) { seen.more++; ok(g.asks('more')[0].d.chips === 200 && r.st.p[0][0] === 200, '계속하겠다고 하면 새 칩을 받는다'); }
+        if (e) { seen.alone++; ok(out.d.seats[0] === 1 && at(out) < at(g.asks('alone')[0]) && at(g.asks('alone')[0]) < at(e) && e.st.p[1][0] === 200, 'AI는 아웃되고, 부르면 새 상대가 앉는다'); }
+        await g.leave();
+      }
     };
     /* 참가비가 곧 전 재산인 판을 잃을 때까지 새 방에서 되풀이하고, 물음에 그만둔다고 답한다 */
     const stop = async () => {
@@ -112,8 +114,8 @@ const parts = {
       }
       ok(false, '스무 번을 내리 이겼다');
     };
-    await Promise.all([play(1), play(2), play(3), stop()]);
-    console.log('    물음', JSON.stringify(seen));
+    await Promise.all([play(), play(), play(), stop()]);
+    ok(seen.more > 1 && seen.alone > 1, '둘 다 두 번씩 보았다 ' + JSON.stringify(seen));
   },
   async '들어갈 수 없는 방'() {
     const no = new Guest('길손').enter('zzzzzzzz'); await until(() => no.closed, 5000, '없는 방'); ok(no.closed === 4004, '없는 방');

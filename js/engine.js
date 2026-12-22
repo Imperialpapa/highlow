@@ -6,14 +6,17 @@ import { shuffle } from './util.js';
 import * as AI from './ai.js';
 
 export const ACTION_NAME = { die: '다이', check: '체크', call: '콜', bbing: '삥', ddadang: '따당', quarter: '쿼터', half: '하프', full: '풀' };
+/* 올리는 버릇: 올릴 수 있었던 차례(n)와 올린 차례(up). 오래된 일은 차츰 잊는다. 처음에는 남들만큼 올린다고 본다 */
+export const newHabit = () => ({ n: 8, up: 8 * 0.33 });
 const MAX_RAISES = 2; // 한 사람이 한 바퀴에 올릴 수 있는 횟수
 
 export class Game {
   /* startCards: 처음 받는 카드 수. 4면 한 장을 버리고 한 장을 펴며, 3이면 버리지 않고 한 장만 편다 */
   constructor({ mode = 'seven', ante = 10, seats, startCards = 4, rng = Math.random }) {
     this.mode = mode; this.ante = ante; this.rng = rng; this.startCards = startCards;
-    this.players = seats.map((s, i) => ({ seat: i, name: s.name, chips: s.chips, human: !!s.human, brain: s.brain || null, cards: [], discard: null, folded: false, allIn: false, roundBet: 0, total: 0, raises: 0, acted: false, declare: null }));
+    this.players = seats.map((s, i) => ({ seat: i, name: s.name, chips: s.chips, human: !!s.human, brain: s.brain || null, cards: [], discard: null, folded: false, allIn: false, roundBet: 0, total: 0, raises: 0, acted: false, declare: null, habit: newHabit() }));
     this.handNo = 0; this.first = 0; this.pot = 0; this.street = 0; this.curBet = 0;
+    this.hist = []; // 이번 판에 오간 베팅. AI가 남의 패를 짐작할 때 본다
   }
 
   alive() { return this.players.filter(p => p.inHand && !p.folded); }
@@ -48,17 +51,19 @@ export class Game {
     return L;
   }
 
+  /* AI가 보는 것: 자기 카드, 펼친 카드, 오간 베팅. 남의 덮은 카드는 넘기지 않는다 */
   aiCtx(p) {
+    const most = p.total + p.chips; // 이번 판에 걸 수 있는 전부. 남이 이보다 많이 걸었으면 그만큼만 내 몫이 된다
     return {
       mode: this.mode, street: this.street, mine: this.idsOf(p), dead: p.discard != null ? [p.discard] : [],
-      opps: this.alive().filter(o => o !== p).map(o => ({ seat: o.seat, open: this.openOf(o) })),
-      pot: this.pot, toCall: Math.max(0, this.curBet - p.roundBet), chips: p.chips, ante: this.ante,
+      opps: this.alive().filter(o => o !== p).map(o => ({ seat: o.seat, open: this.openOf(o), chips: o.chips, wild: o.habit.up / o.habit.n })),
+      pot: this.players.reduce((v, o) => v + Math.min(o.total, most), 0), toCall: Math.max(0, this.curBet - p.roundBet), chips: p.chips, ante: this.ante, hist: this.hist, table: this.players.filter(o => o.inHand).length,
     };
   }
 
   async playHand(io) {
     const P = this.players, rng = this.rng;
-    this.handNo++; this.pot = 0; this.street = 3; this.curBet = 0;
+    this.handNo++; this.pot = 0; this.street = 3; this.curBet = 0; this.hist = [];
     for (const p of P) Object.assign(p, { cards: [], discard: null, folded: false, allIn: false, roundBet: 0, total: 0, raises: 0, acted: false, declare: null, inHand: p.chips > 0 && !p.rest, startChips: p.chips }); // rest: 자리는 있지만 이번 판은 쉰다
     const inHand = P.filter(p => p.inHand);
     const order = []; // 시계 방향으로, 이번 판의 첫 자리부터
@@ -148,13 +153,15 @@ export class Game {
         await io.on('turn', { seat: p.seat, legal, toCall, pot: this.pot, street, mind, plan: pick });
         if (human) pick = (await io.choose(p.seat, 'bet', { legal, toCall, pot: this.pot, street })).kind;
         const act = legal.find(a => a.kind === pick) || legal.find(a => a.kind === 'check') || legal.find(a => a.kind === 'call') || legal[0];
-        const before = this.curBet;
+        const before = this.curBet, count = this.alive().length;
         if (act.kind === 'die') p.folded = true;
         else if (act.cost > 0) {
           this.pay(p, act.cost);
           if (p.roundBet > this.curBet) { this.curBet = p.roundBet; p.raises++; }
         }
         p.acted = true;
+        if (legal.some(a => a.cost > toCall)) { const h = p.habit; h.n = h.n * 0.97 + 1; h.up = h.up * 0.97 + (this.curBet > before ? 1 : 0); }
+        if (act.kind !== 'die') this.hist.push({ seat: p.seat, street, kind: this.curBet > before ? 'raise' : act.cost > 0 ? 'call' : 'check', cost: act.cost, pot: this.pot - act.cost, live: count });
         await io.on('act', { seat: p.seat, kind: act.kind, cost: act.cost, allIn: p.allIn, raised: this.curBet > before, roundBet: p.roundBet, pot: this.pot, chips: p.chips, street, mind });
         if (this.alive().length === 1) break;
       }

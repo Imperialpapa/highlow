@@ -15,7 +15,7 @@
 
    칩은 판이 끝날 때마다 사람마다의 주머니(purse)에 적어, 다른 방에서도 다음 접속에서도 이어진다.
    그래서 끊기거나 나간 사람의 칩은 AI가 대신 걸지 않는다: 그 판은 체크나 다이로 마치고 다음 판부터 쉰다. */
-import { Game } from '../../js/engine.js';
+import { Game, newHabit } from '../../js/engine.js';
 import { CAST } from '../../js/cast.js';
 import { lineOf } from '../../js/lines.js';
 import * as AI from '../../js/ai.js';
@@ -177,7 +177,7 @@ export class Table {
     s.person = null; this.people.delete(p.token);
     if (!p.seated) return; // 앉기 전이면 AI가 하던 그대로 둔다
     s.out = g.chips <= 0;  // 칩을 다 잃고 떠난 자리는 비워 두고, 그렇지 않으면 AI가 새 칩으로 앉는다
-    Object.assign(g, { human: false, name: CAST[s.cast].name, chips: s.out ? 0 : this.start, brain: { ...CAST[s.cast].play, tilt: 0 } });
+    Object.assign(g, { human: false, name: CAST[s.cast].name, chips: s.out ? 0 : this.start, brain: { ...CAST[s.cast].play, tilt: 0 }, habit: newHabit() });
   }
   releaseExpired() {
     if (this.running && this.hand) { // 판이 도는 동안에는 앉아 있던 자리를 비우지 않는다
@@ -193,7 +193,7 @@ export class Table {
     this.releaseExpired();
     for (const p of this.people.values()) {
       const x = this.game.players[p.seat];
-      if (!p.seated) { p.seated = true; this.seats[p.seat].out = false; x.name = p.name; }
+      if (!p.seated) { p.seated = true; this.seats[p.seat].out = false; Object.assign(x, { name: p.name, habit: newHabit() }); } // 앞사람의 버릇은 잊는다
       if (p.bring != null) { x.chips = p.bring > 0 ? p.bring : this.start; p.bring = null; } // 지난번에 다 잃고 갔으면 새 칩으로
       this.syncHuman(p);
     }
@@ -477,7 +477,7 @@ export class Table {
       if (this.seats[q.seat].person === q) this.release(q);
       seats.push(q.seat);
     }
-    for (const i of seats) { this.seats[i].out = false; this.game.players[i].chips = this.start; this.game.players[i].brain.tilt = 0; }
+    for (const i of seats) { const x = this.game.players[i]; this.seats[i].out = false; x.chips = this.start; x.brain.tilt = 0; x.habit = newHabit(); }
     this.tellSeats();
     if (seats.length) await this.seatNews('enter', seats, 'back');
   }

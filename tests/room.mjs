@@ -209,8 +209,8 @@ async function broke() {
     await until(() => asked, 8000, '계속할지 물음');
     ok(asked.d.chips === START && a.log.some(m => m.t === 'clock' && m.seat === (b.me.seat - a.me.seat + 3) % 3), '남들에게도 누가 고르는 중인지 보인다');
     await until(() => a.count('refill') > 0, 8000, '새 칩');
-    ok(a.count('broke') === 1 && b.chips >= START - ANTE, `새 칩으로 계속: ${b.chips}`);
-    ok(t.bank.chips(b) >= START - ANTE, '새 칩이 주머니에도 적힌다: ' + t.bank.chips(b));
+    const got = b.evs('refill')[0].st.p[0][0]; ok(a.count('broke') === 1 && got === START, `새 칩으로 계속: ${got}`);
+    ok(t.bank.chips(b) > START / 2, '새 칩이 주머니에도 적힌다: ' + t.bank.chips(b)); // 그사이 몇 판이 지나 참가비가 나갔을 수 있다
 
     // 그만하면 자리가 비고, 다음 사람이 그 자리에 앉는다
     b.pick = m => { if (m.kind === 'more') { b.say({ t: 'quit' }); return undefined; } return checkFolds(m); };
@@ -294,13 +294,13 @@ async function purse() {
     const n = t.game.handNo; let bet = null; const seat = b.me.seat;
     b.pick = m => { if (m.kind === 'bet' && t.game.handNo > n && m.d.street >= 4 + (k % 4)) { bet = t.game.players[seat].total; if (how === 'cut') setImmediate(() => b.me && b.cut()); else b.say({ t: 'quit' }); return undefined; } return m.kind === 'bet' ? { kind: (m.d.legal.find(x => x.kind === 'check') || m.d.legal.find(x => x.kind === 'call')).kind } : Guest.prototype.pick(m); };
     let end = null, next = null; const on = t.on.bind(t), x = t.game.players[seat], st = t.seats[seat];
-    t.on = (type, d) => { if (type === 'handEnd' && bet !== null && !end) end = { total: x.total, chips: x.chips, hand: t.game.handNo }; else if (end && !next && type === 'handStart') next = { person: !!st.person, out: st.out, chips: x.chips }; return on(type, d); };
+    t.on = (type, d) => { if (type === 'handEnd' && bet !== null && !end) end = { total: x.total, chips: x.chips, hand: t.game.handNo }; else if (end && !next && type === 'handStart') next = { person: !!st.person, out: st.out, chips: x.chips, habit: x.habit.n }; return on(type, d); };
     await until(() => end, 20000, '떠난 판의 끝'); if (!end) break;
     ok(end.total === bet, `${how}: 떠난 뒤에 칩이 더 걸렸다 ${bet} → ${end.total}`);
     await until(() => t.game.handNo > end.hand + 2, 8000, '다음 판들');
     ok(bank.chips(b) === null && t.bank.chips(b) === end.chips, `${how}: 주머니의 칩 ${t.bank.chips(b)} (${end.chips})`);
     if (how === 'cut') { ok(t.game.players[seat].chips === end.chips && !t.game.players[seat].inHand, `끊긴 동안 쉰다: ${end.chips} → ${t.game.players[seat].chips}`); b.pick = checkFolds; b.join(); ok(b.me.seat === seat && b.chips === end.chips, '돌아오면 그 자리, 그 칩'); await until(() => t.game.players[seat].inHand, 8000, '돌아오면 다시 친다'); }
-    else ok(!next.person && next.out === (end.chips === 0) && next.chips === (next.out ? 0 : START), '나간 자리는 바로 다음 판부터 AI가 새 칩으로 잇는다: ' + JSON.stringify({ end, next }));
+    else ok(!next.person && next.out === (end.chips === 0) && next.chips === (next.out ? 0 : START) && next.habit === 8, '나간 자리는 바로 다음 판부터 AI가 새 칩으로 잇는다: ' + JSON.stringify({ end, next }));
     await stops(t, a, b);
   }
 
