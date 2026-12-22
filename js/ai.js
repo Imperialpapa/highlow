@@ -48,7 +48,7 @@ export function fastLow(cards) {
 }
 const lowTop = v => (v >= 4 * 1048576 ? 99 : Math.floor(v / 65536));
 
-/* 처음 받은 넉 장에서 버릴 카드와 펼칠 카드를 고른다 */
+/* 처음 받은 카드에서 버릴 카드와 펼칠 카드를 고른다. 석 장이면 버리지 않는다(discard는 null) */
 export function chooseStart(cards, mode, brain, rng = Math.random) {
   const val3 = three => {
     const rs = three.map(rankOf).sort((a, b) => b - a), ss = three.map(suitOf);
@@ -65,8 +65,8 @@ export function chooseStart(cards, mode, brain, rng = Math.random) {
     const lo = lows.length === 3 ? 34 + (8 - lows[2]) * 3 : lows.length === 2 ? 10 : 0;
     return Math.max(hi, lo) + 0.3 * Math.min(hi, lo);
   };
-  let best = null;
-  for (const d of cards) {
+  let best = cards.length > 3 ? null : { discard: null, keep: cards };
+  if (!best) for (const d of cards) {
     const keep = cards.filter(c => c !== d), v = val3(keep) + rng() * 2 * (1 - (brain?.skill ?? 0.5));
     if (!best || v > best.v) best = { v, discard: d, keep };
   }

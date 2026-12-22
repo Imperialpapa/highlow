@@ -1,14 +1,14 @@
 /* 버릇과 반응: 패가 얼굴, 몸짓, 말에 어떻게 새어 나오는지 정한다.
-   혼자 할 때는 화면이, 함께할 때는 방 서버가 부른다. 서버는 속마음(mind) 대신 여기서 정한 겉모습만 보낸다.
+   방 서버가 부르며, 속마음(mind) 대신 여기서 정한 겉모습만 화면으로 보낸다.
    몸짓 한 가지 = { m: 표정, k: 세기, t: 초 } | { g: 손짓, o: 설정 } | { l: 눈길, t: 초 } */
 import { CAST } from './cast.js';
 import { LINES } from './lines.js';
-import { rand, chance, clamp } from './util.js';
+import { chance, clamp } from './util.js';
 
 /* feeling = strong | medium | weak | bluff */
 export const feelingOf = mind => (mind.bluff ? 'bluff' : mind.strength);
 
-/* 고민하는 동안 드러나는 버릇 */
+/* 차례가 왔을 때 드러나는 버릇 */
 export function tellFor(id, feeling) {
   const out = [];
   switch (id) {
@@ -35,12 +35,6 @@ export function cardReaction(id, d) {
   const k = clamp(Math.abs(d) * 1.2, 0.35, 1);
   steps.push({ m: d > 0 ? (id === 'sodam' ? 'excited' : 'happy') : id === 'jay' || id === 'baek' ? 'annoyed' : 'worried', k: k * (id === 'seo' ? 0.4 : 0.8), t: 1.4 });
   return { steps, say: Math.abs(d) > 0.5 && chance(0.4) ? (d > 0 ? 'good' : 'bad') : null };
-}
-
-/* 고민하는 시간(초) */
-export function thinkTime(d) {
-  const big = d.plan === 'half' || d.plan === 'full' || d.toCall > d.pot * 0.3;
-  return rand(0.5, 0.95) + (big ? rand(0.45, 0.95) : 0);
 }
 
 /* 돈을 걸면서 하는 말. 말하지 않으면 null */

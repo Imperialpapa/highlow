@@ -9,8 +9,9 @@ export const ACTION_NAME = { die: '다이', check: '체크', call: '콜', bbing:
 const MAX_RAISES = 2; // 한 사람이 한 바퀴에 올릴 수 있는 횟수
 
 export class Game {
-  constructor({ mode = 'seven', ante = 10, seats, rng = Math.random }) {
-    this.mode = mode; this.ante = ante; this.rng = rng;
+  /* startCards: 처음 받는 카드 수. 4면 한 장을 버리고 한 장을 펴며, 3이면 버리지 않고 한 장만 편다 */
+  constructor({ mode = 'seven', ante = 10, seats, startCards = 4, rng = Math.random }) {
+    this.mode = mode; this.ante = ante; this.rng = rng; this.startCards = startCards;
     this.players = seats.map((s, i) => ({ seat: i, name: s.name, chips: s.chips, human: !!s.human, brain: s.brain || null, cards: [], discard: null, folded: false, allIn: false, roundBet: 0, total: 0, raises: 0, acted: false, declare: null }));
     this.handNo = 0; this.first = 0; this.pot = 0; this.street = 0; this.curBet = 0;
   }
@@ -58,7 +59,7 @@ export class Game {
   async playHand(io) {
     const P = this.players, rng = this.rng;
     this.handNo++; this.pot = 0; this.street = 3; this.curBet = 0;
-    for (const p of P) Object.assign(p, { cards: [], discard: null, folded: false, allIn: false, roundBet: 0, total: 0, raises: 0, acted: false, declare: null, inHand: p.chips > 0, startChips: p.chips });
+    for (const p of P) Object.assign(p, { cards: [], discard: null, folded: false, allIn: false, roundBet: 0, total: 0, raises: 0, acted: false, declare: null, inHand: p.chips > 0 && !p.rest, startChips: p.chips }); // rest: 자리는 있지만 이번 판은 쉰다
     const inHand = P.filter(p => p.inHand);
     const order = []; // 시계 방향으로, 이번 판의 첫 자리부터
     for (let k = 0; k < P.length; k++) { const p = P[(this.first + k) % P.length]; if (p.inHand) order.push(p); }
@@ -69,12 +70,12 @@ export class Game {
     await io.on('ante', { pot: this.pot, ante: this.ante });
     for (const p of inHand) p.roundBet = 0;
 
-    // 넉 장씩
+    // 넉 장씩 (또는 석 장씩)
     const dealt = [];
-    for (let r = 0; r < 4; r++) for (const p of order) { const id = deck.pop(); p.cards.push({ id, up: false }); dealt.push({ seat: p.seat, id, up: false }); }
+    for (let r = 0; r < this.startCards; r++) for (const p of order) { const id = deck.pop(); p.cards.push({ id, up: false }); dealt.push({ seat: p.seat, id, up: false }); }
     await io.on('deal', { street: 3, cards: dealt });
 
-    // 한 장 버리고 한 장 펴기
+    // 한 장 버리고(넉 장일 때만) 한 장 펴기
     const picks = await Promise.all(order.map(async p => {
       const ids = this.idsOf(p);
       const pick = p.human ? await io.choose(p.seat, 'start', { cards: ids }) : AI.chooseStart(ids, this.mode, p.brain, rng);
@@ -82,7 +83,7 @@ export class Game {
     }));
     for (const k of picks) {
       const p = P[k.seat];
-      p.discard = k.discard; p.cards = p.cards.filter(c => c.id !== k.discard);
+      if (k.discard != null) { p.discard = k.discard; p.cards = p.cards.filter(c => c.id !== k.discard); }
       p.cards.find(c => c.id === k.open).up = true;
     }
     await io.on('start', { picks });

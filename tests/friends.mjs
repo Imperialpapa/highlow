@@ -1,9 +1,9 @@
 /* 함께하는 방을 브라우저 여럿으로 돌려 본다. 먼저 server 폴더에서 npm run dev 를 켜 둔다.
-   node tests/friends.mjs [이름] [가로x세로] [-p] [--mode=hilo] [--people=2] [--times=5,12,30] [--hands=3] */
+   node tests/friends.mjs [이름] [가로x세로] [-p] [--mode=hilo] [--size=6] [--cards=4] [--people=2] [--times=5,12,30] [--hands=3] */
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { serve, startBrowser, newTab, sleep } from './cdp.mjs';
+import { serve, startBrowser, newTab, makeRoom, sleep } from './cdp.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url)), root = path.join(here, '..'), out = path.join(here, 'out');
 fs.mkdirSync(out, { recursive: true });
 const arg = (k, d) => (process.argv.find(a => a.startsWith('--' + k + '=')) || '').slice(k.length + 3) || d;
@@ -15,11 +15,11 @@ const srv = await serve(root), base = `http://127.0.0.1:${srv.port}/index.html?q
 const br = await startBrowser(out, ['--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-gpu']);
 let bad = 0;
 try {
-  const made = await (await fetch('http://127.0.0.1:8787/rooms', { method: 'POST', headers: { origin: 'http://127.0.0.1:' + srv.port, 'content-type': 'application/json' }, body: JSON.stringify({ mode }) })).json();
-  console.log('방', made);
+  const code = await makeRoom({ mode, size: +arg('size', 6), cards: +arg('cards', 4) });
+  console.log('방', code);
   const tabs = [];
   for (let i = 0; i < people; i++) {
-    const tab = await newTab(br, { width: size[0], height: size[1], mobile, dpr: mobile ? 2 : 1, alone: true, url: `${base}${i || !process.argv.includes('--me') ? '&auto=1' : ''}&room=${made.code}&name=${encodeURIComponent(NAMES[i])}` });
+    const tab = await newTab(br, { width: size[0], height: size[1], mobile, dpr: mobile ? 2 : 1, alone: true, url: `${base}${i || !process.argv.includes('--me') ? '&auto=1' : ''}&room=${code}&name=${encodeURIComponent(NAMES[i])}` });
     await tab.waitFor('window.M7 && M7.ready === true', 60000);
     if (process.argv.includes('--me') && !i) { await tab.eval(`document.getElementById('room-name').value = '${NAMES[0]}'; document.getElementById('room-go').click()`); }
     await tab.waitFor('M7.state().screen === "room"', 30000);

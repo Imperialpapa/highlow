@@ -1,14 +1,13 @@
-/* 함께하는 방과의 연결: 방 만들기, 이어 붙기, 일어난 일을 차례대로 화면에 넘기기 */
+/* 방 서버와의 연결: 방 열기, 내 칩 묻기, 이어 붙기, 일어난 일을 차례대로 화면에 넘기기 */
 
 const LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname) || /^(192\.168|10)\./.test(location.hostname);
 /* 방 서버 주소. 이 PC에서 시험할 때는 server 폴더의 npm run dev를 쓴다 */
 const SERVER = LOCAL ? `http://${location.hostname}:${new URLSearchParams(location.search).get('port') || 8787}` : 'https://midnight7.raphael69kim.workers.dev';
 
-export const roomsReady = !!SERVER;
 export const isCode = c => /^[a-z2-9]{8}$/.test(c || '');
 export const inviteLink = code => `${location.origin}${location.pathname}?room=${code}`;
 
-/* 나를 알아보는 표. 끊겼다 돌아올 때 같은 자리에 앉게 해 준다 */
+/* 나를 알아보는 표. 끊겼다 돌아올 때 같은 자리에 앉고, 다음에 다시 와도 내 칩을 이어 쓰게 해 준다 */
 const ME_KEY = 'midnight7.me';
 export function loadMe() {
   let me = null;
@@ -18,30 +17,44 @@ export function loadMe() {
 }
 export function saveMe(me) { try { localStorage.setItem(ME_KEY, JSON.stringify(me)); } catch { /* 이번 접속 동안만 기억한다 */ } }
 
-export async function createRoom(mode) {
-  const r = await fetch(SERVER + '/rooms', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode }) });
-  if (!r.ok) throw new Error('rooms ' + r.status);
-  return (await r.json()).code;
+async function post(path, body) {
+  const r = await fetch(SERVER + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  if (!r.ok) throw new Error(path + ' ' + r.status);
+  return r.json();
 }
+/* rules = { mode: seven | hilo, size: 2–6, cards: 3 | 4 } */
+export const createRoom = async rules => (await post('/rooms', rules)).code;
+/* 지난번까지 모은 칩. 처음이면 null */
+export const myChips = async token => (await post('/me', { token })).chips;
 
-const END = { 4001: 'idle', 4004: 'missing', 4009: 'full', 4010: 'replaced', 4011: 'left', 4029: 'flood' };
+/* 서버가 연결을 닫은 까닭. 여기 없는 번호면 잠시 뒤 다시 잇는다 */
+const END = { 4001: 'idle', 4002: 'broke', 4004: 'missing', 4009: 'full', 4010: 'replaced', 4011: 'left', 4029: 'flood' };
 
-/* on = { snap(m), event(type, d, st), ask(m), askEnd(m), clock(m), seats(m), note(text), lost(), closed(까닭), behind(밀린 수), reset() }
-   snap과 event는 약속을 돌려줄 수 있고, 끝날 때까지 다음 일을 미룬다 */
+const TOUCH = ['pointerdown', 'keydown'];
+
+/* on = { snap(m), event(type, d, st), ask(m), askEnd(m), clock(m), seats(m), note(text), lost(), closed(까닭), behind(밀린 수), reset(), hail(m) }
+   snap과 event는 약속을 돌려줄 수 있고, 끝날 때까지 다음 일을 미룬다.
+   hail은 다른 창을 보고 있어 화면이 멈춘 동안 물음이 오거나(ask) 끝났을 때(askEnd) 곧바로 불린다 */
 export class Room {
   constructor(code, me, on) {
-    Object.assign(this, { code, me, on, ws: null, queue: [], gen: 0, busy: false, tries: 0, over: false, heard: 0 });
+    Object.assign(this, { code, me, on, ws: null, queue: [], gen: 0, busy: false, tries: 0, over: false, heard: 0, touched: 0 });
+    this.onTouch = () => { this.touched = performance.now(); }; this.onTouch(); // 사람이 마지막으로 화면을 만진 때
     this.onVis = () => {
       if (document.hidden) { this.send({ t: 'vis', v: 0 }); this.hid = performance.now(); return; }
       if (this.over) return;
+      this.onTouch();
       if (!this.ws || this.ws.readyState > 1) { this.connect(); return; }
       this.send({ t: 'vis', v: 1 });
       if (performance.now() - this.hid > 1500) this.send({ t: 'sync' }); // 가려진 동안 지나간 일은 건너뛰고 지금 모습을 받는다
     };
     this.onNet = () => { if (!this.over && (!this.ws || this.ws.readyState > 1)) { this.tries = 0; this.connect(); } };
-    document.addEventListener('visibilitychange', this.onVis); addEventListener('online', this.onNet);
-    // 소식이 오래 없으면 끊긴 것으로 보고 다시 잇는다 (휴대폰은 끊겨도 알려 주지 않을 때가 있다)
-    this.pulse = setInterval(() => { if (this.ws && this.ws.readyState === 1 && !document.hidden && performance.now() - this.heard > 45000) this.ws.close(); }, 5000);
+    document.addEventListener('visibilitychange', this.onVis); addEventListener('online', this.onNet); for (const k of TOUCH) addEventListener(k, this.onTouch, true);
+    // 조용하면 살아 있는지 묻고, 그래도 답이 없으면 끊긴 것으로 보고 다시 잇는다 (휴대폰은 끊겨도 알려 주지 않을 때가 있다)
+    this.pulse = setInterval(() => {
+      if (!this.ws || this.ws.readyState !== 1 || document.hidden) return;
+      const quiet = performance.now() - this.heard;
+      if (quiet > 45000) this.ws.close(); else if (quiet > 15000) this.send({ t: 'ping' });
+    }, 5000);
     this.connect();
   }
 
@@ -51,7 +64,8 @@ export class Room {
     if (this.ws) { this.ws.onclose = this.ws.onmessage = null; try { this.ws.close(); } catch { /* 이미 닫힘 */ } }
     const ws = (this.ws = new WebSocket(SERVER.replace(/^http/, 'ws') + `/rooms/${this.code}/ws`));
     this.heard = performance.now();
-    ws.onopen = () => { ws.send(JSON.stringify({ t: 'hello', token: this.me.token, name: this.me.name })); if (document.hidden) this.send({ t: 'vis', v: 0 }); };
+    // auto: 1분 넘게 만지지 않은 화면이 저절로 다시 이은 것. 서버는 이것을 사람이 돌아온 것으로 치지 않는다
+    ws.onopen = () => { ws.send(JSON.stringify({ t: 'hello', token: this.me.token, name: this.me.name, auto: performance.now() - this.touched > 60000 ? 1 : 0 })); if (document.hidden) this.send({ t: 'vis', v: 0 }); };
     ws.onmessage = e => { this.heard = performance.now(); this.got(JSON.parse(e.data)); };
     ws.onclose = e => {
       if (this.ws !== ws || this.over) return;
@@ -70,7 +84,9 @@ export class Room {
       this.tries = 0; this.gen++; this.queue = [m]; this.busy = false; this.on.reset(); this.pump(); return;
     }
     if (m.t === 'note') { this.on.note(m.text); return; }
+    if (m.t === 'pong') return;
     if (m.ms) m.until = performance.now() + m.ms;
+    if (document.hidden && (m.t === 'ask' || m.t === 'askEnd')) this.on.hail(m);
     this.queue.push(m);
     if (this.queue.filter(x => x.t === 'ev').length > 14) { this.queue = []; this.gen++; this.busy = true; this.send({ t: 'sync' }); return; } // 너무 밀렸다
     this.on.behind(this.queue.length);
@@ -98,7 +114,7 @@ export class Room {
     if (this.over) return;
     this.over = true; this.gen++; this.queue = [];
     clearTimeout(this.retry); clearInterval(this.pulse);
-    document.removeEventListener('visibilitychange', this.onVis); removeEventListener('online', this.onNet);
+    document.removeEventListener('visibilitychange', this.onVis); removeEventListener('online', this.onNet); for (const k of TOUCH) removeEventListener(k, this.onTouch, true);
     if (tell) this.send({ t: 'quit' });
     const ws = this.ws; if (ws) { ws.onclose = ws.onmessage = null; setTimeout(() => { try { ws.close(); } catch { /* 이미 닫힘 */ } }, tell ? 300 : 0); }
   }

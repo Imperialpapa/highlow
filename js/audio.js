@@ -92,7 +92,14 @@ export class Sound {
   click() { this.tone(1250, { dur: 0.045, gain: 0.1, type: 'triangle' }); this.tone(1900, { t: 0.02, dur: 0.04, gain: 0.05 }); }
   fold() { this.noise({ dur: 0.26, gain: 0.14, type: 'lowpass', freq: 2400, to: 300 }); }
   whoosh(t = 0) { this.noise({ t, dur: 0.42, gain: 0.16, freq: 400, to: 3200, q: 0.7, attack: 0.15 }); }
-  turn() { this.tone(NOTE(81), { dur: 0.3, gain: 0.1 }); this.tone(NOTE(88), { t: 0.09, dur: 0.4, gain: 0.09 }); }
+  /* 내 차례라고 부르는 소리. 다시 부를 때(again)는 두 번 두드린다. 다른 창을 보고 있어 소리가 멈춰 있으면 잠깐 깨운다 */
+  call(again = false) {
+    const ring = () => { if (again) { for (const t of [0, 0.16, 0.45, 0.61]) this.bell(88, t, 0.24, 0.35); } else { [76, 81, 88].forEach((n, i) => this.bell(n, i * 0.12, 0.26, 0.9)); this.tone(NOTE(57), { dur: 0.5, gain: 0.2, type: 'triangle' }); } };
+    if (this.ctx?.state !== 'suspended') { ring(); return; }
+    this.muted = true; // 음악은 빼고 부르는 소리만
+    this.ctx.resume().then(() => { ring(); setTimeout(() => { this.muted = false; if (document.hidden) this.ctx.suspend(); }, 1600); });
+  }
+  tick(left = 3) { this.tone(left > 2 ? 1050 : 1400, { dur: 0.09, gain: 0.2, type: 'triangle' }); this.noise({ dur: 0.03, gain: 0.1, type: 'highpass', freq: 4000 }); }
   bell(n, t = 0, gain = 0.14, dur = 0.9) { const f = NOTE(n); this.tone(f, { t, dur, gain }); this.tone(f * 2.01, { t, dur: dur * 0.6, gain: gain * 0.35 }); this.tone(f * 3.02, { t, dur: dur * 0.3, gain: gain * 0.14 }); }
   win() { [72, 76, 79, 84].forEach((n, i) => this.bell(n, i * 0.09)); this.chips(8, 0.2, 0.5); }
   bigWin() {
@@ -150,7 +157,7 @@ export class Sound {
     this.musicFilter.frequency.setTargetAtTime(f, this.ctx.currentTime, 0.5);
   }
   _schedule() {
-    const c = this.ctx; if (!c || c.state !== 'running') return;
+    const c = this.ctx; if (!c || c.state !== 'running' || this.muted) return;
     const bpm = 88, eighth = 60 / bpm / 2;
     if (this.nextT < c.currentTime - 0.5) this.nextT = c.currentTime + 0.05; // 오래 멈췄다 돌아오면 다시 맞춘다
     while (this.nextT < c.currentTime + 0.3) {

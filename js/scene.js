@@ -7,7 +7,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { FELT_R, RAIL_R, RAIL_OUT, FLOOR_Y, CAM_HOME, CAM_LOOK, seatPos } from './layout.js';
+import { FELT_R, RAIL_R, RAIL_OUT, FLOOR_Y, CAM_HOME, CAM_LOOK } from './layout.js';
 import { clamp, damp, rand, makeCanvas, TAU } from './util.js';
 
 export const QUALITY = {
@@ -341,10 +341,6 @@ export class Stage {
     this.composer.setSize(w, h);
     this.aspect = w / h;
     this.camera.aspect = this.aspect;
-    // 세 사람이 다 들어오게 화면 비율에 맞춰 세로 화각을 정한다
-    const need = 2 * Math.atan((seatPos(3).x + 0.36) / (CAM_HOME.z - seatPos(3).z));
-    this.baseFov = clamp(THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(need / 2) / this.aspect)), 46, 80);
-    if (!this.fovHeld) this.camera.fov = this.baseFov;
     this.camera.updateProjectionMatrix();
     this.width = w; this.height = h;
   }

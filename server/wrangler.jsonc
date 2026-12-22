@@ -10,9 +10,10 @@
 	"name": "midnight7",
 	"main": "src/worker.js",
 	"compatibility_date": "2026-10-01",
-	// 방 하나가 Durable Object 하나. 무료 요금제에서는 SQLite 저장 방식만 쓸 수 있다
-	"durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "Room" }] },
-	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+	// 방 하나가 Durable Object 하나, 한 사람의 칩 주머니도 하나씩. 무료 요금제에서는 SQLite 저장 방식만 쓸 수 있다
+	"durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "Room" }, { "name": "PURSES", "class_name": "Purse" }] },
+	// 이미 배포된 표(tag)는 고치지 말고 새 표를 뒤에 더한다
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }, { "tag": "v2", "new_sqlite_classes": ["Purse"] }],
 	"vars": {
 		// 이 주소에서 연 게임만 방에 들어올 수 있다 (쉼표로 여럿)
 		"ORIGINS": "https://imperialpapa.github.io"

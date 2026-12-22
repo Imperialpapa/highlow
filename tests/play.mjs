@@ -1,8 +1,9 @@
-/* 이어 찍기: node tests/play.mjs 이름 [가로x세로] [-p] --query="table=1&auto=1" --times=3,6,10 [--eval="식"] */
+/* 이어 찍기: node tests/play.mjs 이름 [가로x세로] [-p] [--room=seven,6,4] [--query="q=mid&auto=1"] --times=3,6,10 [--eval="식"]
+   --room=게임,인원,처음 카드: 그런 방을 열어 앉는다 (먼저 server 폴더에서 npm run dev). auto=1이면 저절로 둔다 */
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { serve, startBrowser, newTab, sleep } from './cdp.mjs';
+import { serve, startBrowser, newTab, makeRoom, sit, sleep } from './cdp.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url)), root = path.join(here, '..'), out = path.join(here, 'out');
 fs.mkdirSync(out, { recursive: true });
 const arg = k => (process.argv.find(a => a.startsWith('--' + k + '=')) || '').slice(k.length + 3);
@@ -15,6 +16,7 @@ const br = await startBrowser(out, ['--enable-unsafe-swiftshader', '--ignore-gpu
 try {
   const tab = await newTab(br, { width: size[0], height: size[1], mobile, dpr: mobile ? 2 : 1, url: 'http://127.0.0.1:' + srv.port + '/index.html?' + (arg('query') || 'q=high') });
   await tab.waitFor('window.M7 && M7.ready === true', 30000);
+  if (arg('room')) { const [mode, n, cards] = arg('room').split(','); await sit(tab, await makeRoom({ mode, size: +n, cards: +cards })); }
   const t0 = Date.now();
   for (const e of process.argv.filter(a => a.startsWith('--eval=')).map(a => a.slice(7))) console.log('→', JSON.stringify(await tab.eval(e)));
   for (let i = 0; i < times.length; i++) {

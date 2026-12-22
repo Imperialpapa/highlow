@@ -1,5 +1,5 @@
 /* 머리 없는 Edge를 개발자 도구 규약으로 조종하는 작은 도구 (다른 폴더에 기대지 않는다) */
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -29,20 +29,25 @@ export function serve(root, extra = {}) {
   });
 }
 
+/* EDGE_PORT가 있으면 새로 띄우지 않고 그 포트에 떠 있는 브라우저에 붙는다.
+   셰이더를 처음 컴파일하는 데 30초쯤 걸리므로, 여러 시험을 이어 돌릴 때는 하나를 띄워 두고 쓰는 편이 훨씬 빠르다 */
 export async function startBrowser(outDir, extra = []) {
-  const port = 9300 + Math.floor(Math.random() * 600);
+  const shared = +process.env.EDGE_PORT || 0;
+  const port = shared || 9300 + Math.floor(Math.random() * 600);
   const dir = path.join(outDir, 'edge-' + port);
-  fs.mkdirSync(dir, { recursive: true });
+  if (!shared) fs.mkdirSync(dir, { recursive: true });
   const args = ['--headless=new', '--remote-debugging-port=' + port, '--user-data-dir=' + dir, '--disable-extensions', '--no-first-run',
     '--no-default-browser-check', '--mute-audio', '--autoplay-policy=no-user-gesture-required', '--window-size=1280,800',
     '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', ...extra, 'about:blank'];
-  const proc = spawn(EDGE, args, { stdio: 'ignore' });
+  const proc = shared ? null : spawn(EDGE, args, { stdio: 'ignore' });
+  /* 자식 프로세스까지 끝낸다. 남으면 메모리를 쥐고 있어 다음 시험이 느려진다 */
+  const kill = () => { if (!proc) return; try { if (process.platform === 'win32') execFileSync('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore' }); else proc.kill(); } catch { /* 이미 끝남 */ } };
   let info = null;
   for (let k = 0; k < 80 && !info; k++) {
     await sleep(150);
     try { info = await (await fetch('http://127.0.0.1:' + port + '/json/version')).json(); } catch { /* 아직 안 떴다 */ }
   }
-  if (!info) { proc.kill(); throw new Error('Edge가 뜨지 않았습니다'); }
+  if (!info) { kill(); throw new Error(shared ? `EDGE_PORT=${shared}에 브라우저가 없습니다` : 'Edge가 뜨지 않았습니다'); }
   const ws = new WebSocket(info.webSocketDebuggerUrl);
   await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
   let id = 0;
@@ -55,27 +60,49 @@ export async function startBrowser(outDir, extra = []) {
       if (m.error) p.rej(new Error(m.error.message)); else p.res(m.result);
     } else listeners.forEach(l => l(m));
   };
+  ws.onclose = () => { for (const p of pending.values()) p.rej(new Error('브라우저와 연결이 끊겼습니다')); pending.clear(); }; // 브라우저가 죽으면 끝없이 기다리지 않는다
   const send = (method, params = {}, sessionId) => new Promise((res, rej) => {
+    if (ws.readyState !== 1) { rej(new Error('브라우저와 연결이 끊겼습니다')); return; }
     const i = ++id;
     pending.set(i, { res, rej });
     ws.send(JSON.stringify({ id: i, method, params, sessionId }));
   });
   return {
     send, onEvent: f => listeners.push(f), port,
-    close: async () => {
-      try { await Promise.race([send('Browser.close'), sleep(1500)]); } catch { /* 이미 닫힘 */ }
+    tabs: [], contexts: [], // 이 시험이 연 것. 함께 쓰는 브라우저에서는 이것만 닫는다
+    async close() {
+      if (shared) {
+        for (const targetId of this.tabs) await send('Target.closeTarget', { targetId }).catch(() => {});
+        for (const browserContextId of this.contexts) await send('Target.disposeBrowserContext', { browserContextId }).catch(() => {});
+        ws.close();
+        return;
+      }
+      kill();
       try { ws.close(); } catch { /* 이미 닫힘 */ }
-      try { proc.kill(); } catch { /* 이미 끝남 */ }
       await sleep(400);
       try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 잠긴 파일은 둔다 */ }
     }
   };
 }
 
+/* 방 서버(server 폴더의 npm run dev)에 방을 열고 부호를 받는다. rules = { mode, size, cards, start } (start: 시작 칩, 시험할 때만 된다) */
+export async function makeRoom(rules = {}, port = 8787) {
+  const r = await fetch(`http://127.0.0.1:${port}/rooms`, { method: 'POST', headers: { origin: 'http://127.0.0.1:1', 'content-type': 'application/json' }, body: JSON.stringify(rules) });
+  if (!r.ok) throw new Error('방을 열지 못함 ' + r.status);
+  return (await r.json()).code;
+}
+/* 첫 화면에서 곧바로 그 방에 앉는다 */
+export async function sit(tab, code, name = '준영') {
+  await tab.waitFor('window.M7 && M7.ready === true', 60000);
+  await tab.eval(`(M7.me.name = ${JSON.stringify(name)}, M7.save.tipInvite = M7.save.tipZoom = 1, M7.enterRoom('${code}'))`);
+  await tab.waitFor(`M7.state().screen === 'room'`, 20000);
+}
+
 /* alone이면 저장소를 따로 쓰는 새 창으로 연다 (서로 다른 사람처럼) */
 export async function newTab(br, { width = 1280, height = 800, mobile = false, dpr = 1, url, alone = false }) {
   const ctx = alone ? await br.send('Target.createBrowserContext') : {};
   const { targetId } = await br.send('Target.createTarget', { url: 'about:blank', ...ctx, ...(alone ? { newWindow: true } : {}) });
+  br.tabs.push(targetId); if (ctx.browserContextId) br.contexts.push(ctx.browserContextId);
   const { sessionId } = await br.send('Target.attachToTarget', { targetId, flatten: true });
   const s = (m, p) => br.send(m, p, sessionId);
   const logs = [];

@@ -10,6 +10,7 @@ export const mini = (id, cls = '') => `<span class="mini${isRed(id) ? ' r' : ''}
 
 const ACT_LABEL = { die: '다이', check: '체크', call: '콜', bbing: '삥', ddadang: '따당', quarter: '쿼터', half: '하프', full: '풀' };
 const ACT_KEY = { die: 'd', check: 'c', call: 'c', bbing: 'b', ddadang: 't', quarter: 'q', half: 'h', full: 'f' };
+const TURN_MS = 25000; // 한 번 고르는 시간. server/src/table.js의 TIMING.turn과 같게 둔다
 const C = (s, r) => s * 13 + (r - 2); // 족보 예시용 카드 번호
 
 const RANK_EXAMPLES = [
@@ -73,25 +74,39 @@ export class UI {
     p.w = 0; // 크기가 바뀌었을 수 있다
   }
   _name(p) { p.nm.innerHTML = esc(p.name) + (p.boss ? '<i>보스</i>' : ''); }
-  /* 함께하는 방: 그 자리에 누가 앉았는지. x = { name, human, away, next } */
+  /* 그 자리에 누가 앉았는지. x = { name, human, away, out, next } */
   setWho(seat, x) {
     const p = this.plates.get(seat); if (!p) return;
-    p.name = x.name; p.root.classList.toggle('human', x.human); p.root.classList.toggle('away', x.human && x.away);
+    p.name = x.name; p.root.classList.toggle('human', x.human); p.root.classList.toggle('away', x.human && x.away); p.root.classList.toggle('gone', !!x.out);
     this._name(p); p.w = 0;
   }
-  /* 고르는 시간이 줄어드는 막대. ms가 0이면 치운다 */
-  setClock(seat, ms) {
-    const box = seat === 0 ? $('my-clock') : this.plates.get(seat)?.tm; if (!box) return;
+  /* 남이 고르는 시간이 줄어드는 막대. ms가 0이면 치운다 */
+  setClock(seat, ms) { const box = this.plates.get(seat)?.tm; if (box) this._drain(box, ms, true); }
+  _drain(box, ms, hurry = false) {
     const bar = box.firstElementChild;
     box.classList.toggle('on', ms > 0); bar.style.animation = 'none';
     if (!(ms > 0)) return;
     void bar.offsetWidth;
-    bar.style.setProperty('--from', Math.min(1, ms / 20000));
-    bar.style.animation = `drain ${Math.round(ms)}ms linear both, hurry .5s ${Math.round(Math.max(0, ms - 5000))}ms both`;
+    bar.style.setProperty('--from', Math.min(1, ms / TURN_MS));
+    bar.style.animation = `drain ${Math.round(ms)}ms linear both` + (hurry ? `, hurry .5s ${Math.round(Math.max(0, ms - 5000))}ms both` : '');
   }
-  stopClocks() { this.setClock(0, 0); for (const s of this.plates.keys()) this.setClock(s, 0); }
-  /* 위쪽 오른편: 방이면 초대 단추와 함께하는 사람 수, 아니면 목표 */
-  setRoom(n) { $('goal').hidden = n != null; $('btn-invite').hidden = n == null; if (n != null) $('invite-count').textContent = n > 1 ? `${n}명이 함께하는 중` : '나 혼자 있습니다'; }
+  stopClocks() { this.setMine('', 0); $('call').classList.remove('on'); for (const s of this.plates.keys()) this.setClock(s, 0); }
+  /* 내 차례: 테두리가 빛나고 단추 위에 할 일(text)과 남은 시간이 뜬다. ms가 0이면 치운다 */
+  setMine(text, ms) {
+    const box = $('my-clock'), on = ms > 0, end = performance.now() + ms;
+    clearInterval(this.mineT); document.body.classList.toggle('mine', on); document.body.classList.remove('late');
+    this._drain(box, ms);
+    if (!on) return;
+    this.prompt(text);
+    const tick = () => { const s = Math.max(0, Math.ceil((end - performance.now()) / 1000)); box.children[2].textContent = `${s}초`; document.body.classList.toggle('late', s <= 8); };
+    tick(); this.mineT = setInterval(tick, 200);
+  }
+  /* 차례가 온 순간 내 카드 위에 크게 띄운다 */
+  callOut(text) { const c = $('call'); c.textContent = text; c.classList.remove('on'); void c.offsetWidth; c.classList.add('on'); }
+  /* 아직 고르지 않았다고 단추를 한 번 흔든다 */
+  nudge() { $('act-box').animate([0, -9, 9, -6, 6, 0].map(x => ({ transform: `translateX(${x}px)` })), { duration: 420, iterations: 2 }); }
+  /* 초대 단추 아래의 함께하는 사람 수 */
+  setRoom(n) { $('invite-count').textContent = n > 1 ? `${n}명이 함께하는 중` : '나 혼자 있습니다'; }
   /* 알림표: 방금 한 행동. hold가 0이면 지울 때까지 남는다 */
   badge(seat, text, cls = '', hold = 2.2) {
     const p = this.plates.get(seat); if (!p) return;
@@ -101,14 +116,30 @@ export class UI {
     if (hold > 0) p.badgeT = setTimeout(() => p.badge.classList.remove('on'), hold * 1000);
   }
   clearBadges() { for (const p of this.plates.values()) { clearTimeout(p.badgeT); p.badge.classList.remove('on'); } }
-  /* 이름표는 머리 위에 놓는다 (x, y는 이름표 아랫변의 가운데). 화면 밖으로 나가지 않게 붙든다 */
-  placePlate(seat, x, y, show = true, high = false) {
-    const p = this.plates.get(seat); if (!p || p.me) return;
-    if (!p.w) { p.w = p.root.offsetWidth || 110; p.h = p.root.offsetHeight || 60; }
-    if (x < p.w * 0.2 || x > innerWidth - p.w * 0.2) show = false; // 화면 밖에 앉은 사람의 이름표는 숨긴다
-    x = Math.max(p.w / 2 + 4, Math.min(innerWidth - p.w / 2 - 4, x)); if (high) y -= p.h + 5; y = Math.max((high ? 58 : 64) + p.h, y);
-    p.root.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px) translate(-50%, -100%)`;
-    p.root.style.visibility = show ? '' : 'hidden';
+  /* 이름표는 머리 위에 놓는다. list = [{ seat, x, y, show, high }] (x, y는 이름표 아랫변의 가운데, high는 한 층 위) */
+  placePlates(list) {
+    const W = innerWidth, low = W > innerHeight && innerHeight < 520, now = W + 'x' + innerHeight; // 눕힌 휴대폰: 위쪽 가운데의 빈 곳까지 쓴다
+    if (now !== this.platesFor) { this.platesFor = now; for (const p of this.plates.values()) p.w = 0; } // 화면을 돌리면 글자 크기도 달라진다
+    for (const q of list) {
+      const p = (q.p = this.plates.get(q.seat));
+      if (!p.w) { p.w = p.root.offsetWidth || 110; p.h = p.root.offsetHeight || 60; }
+      if (q.x < p.w * 0.2 || q.x > W - p.w * 0.2) q.show = false; // 화면 밖에 앉은 사람의 이름표는 숨긴다
+    }
+    for (const high of [false, true]) this._apart(list.filter(q => q.show && q.high === high).sort((a, b) => a.x - b.x));
+    for (const { p, x, y, show, high } of list) {
+      const half = p.w / 2, cx = Math.max(half + 4, Math.min(W - half - 4, x)), top = low ? (cx - half < 186 || cx + half > W - 134 ? 56 : 4) : high ? 58 : 64; // 위쪽 단추와 방 이름을 비킨다
+      p.root.style.transform = `translate(${Math.round(cx)}px, ${Math.round(Math.max(top + p.h, high ? y - p.h - 5 : y))}px) translate(-50%, -100%)`;
+      p.root.style.visibility = show ? '' : 'hidden';
+    }
+  }
+  /* 왼쪽부터 늘어놓은 이름표가 겹치지 않게, 겹친 것끼리 묶어 제자리에서 가장 덜 움직이도록 옆으로 민다 */
+  _apart(row) {
+    const off = [], packs = []; let o = 0, i = 0;
+    row.forEach((q, k) => {
+      off.push(o += k ? (row[k - 1].p.w + q.p.w) / 2 + 4 : 0); packs.push({ v: q.x - o, n: 1 });
+      while (packs.length > 1 && packs.at(-2).v > packs.at(-1).v) { const b = packs.pop(), a = packs.pop(); packs.push({ v: (a.v * a.n + b.v * b.n) / (a.n + b.n), n: a.n + b.n }); }
+    });
+    for (const g of packs) for (let k = 0; k < g.n; k++, i++) row[i].x = g.v + off[i];
   }
   placeBadge(seat, x, y, show = true) {
     const p = this.plates.get(seat); if (!p) return;
@@ -142,9 +173,8 @@ export class UI {
   clearTags() { for (const t of this.tags.values()) t.remove(); this.tags.clear(); }
 
   /* ---------- 위아래 표시 ---------- */
-  showHud(on) { $('hud-top').hidden = !on; $('hud-bottom').hidden = !on; $('pot').hidden = !on; if (!on) { this.prompt(null); this.clearActions(); } }
+  showHud(on) { $('hud-top').hidden = !on; $('hud-bottom').hidden = !on; $('pot').hidden = !on; if (!on) this.clearActions(); }
   setWhere(a, b) { $('where-table').textContent = a; $('where-sub').textContent = b; }
-  setGoal(cur, goal) { $('goal-bar').firstElementChild.style.width = Math.max(0, Math.min(100, (cur / goal) * 100)) + '%'; $('goal-text').textContent = `목표 ${fmt(goal)}까지 ${fmt(Math.max(0, goal - cur))}`; }
   /* 판돈과, 이번 베팅 바퀴에서 맞춰야 하는 금액(bet). bet을 주지 않으면 그대로 둔다 */
   setPot(n, bump = false, bet) {
     $('pot-num').textContent = fmt(n); $('pot').style.opacity = n > 0 ? 1 : 0;
@@ -163,7 +193,7 @@ export class UI {
   setMyCards(hid = [], open = [], pick = false) {
     const box = $('me-cards'), ids = [...hid, ...open], key = ids.join(',') + '|' + hid.length + '|' + pick;
     if (key === this.cardsKey) return;
-    this.cardsKey = key; box.classList.toggle('pick', pick); box.innerHTML = '';
+    this.cardsKey = key; box.classList.toggle('pick', pick); box.innerHTML = ''; box.style.setProperty('--n', ids.length);
     ids.forEach((id, i) => {
       if (!this.faces.has(id)) this.faces.set(id, this.cardSource(id).toDataURL('image/png'));
       const d = el('button', 'mc' + (i < hid.length ? ' hid' : '')); d.type = 'button'; d.dataset.id = id;
@@ -181,7 +211,9 @@ export class UI {
     }
   }
   setWait(text) { $('actions').dataset.wait = text || ''; }
-  prompt(text) { const p = $('prompt'); p.hidden = !text; if (text) p.textContent = text; }
+  setBackNote(text) { const s = $('actions').querySelector('.beckon small'); if (s) s.textContent = text; } // 자리로 돌아오는 단추의 작은 글
+  /* 내 차례 띠의 글을 지금 할 일로 바꾼다 */
+  prompt(text) { $('my-clock').children[1].textContent = text; }
   toast(text, sec = 2.2) { const t = $('toast'); t.textContent = text; t.classList.add('on'); clearTimeout(this.toastT); this.toastT = setTimeout(() => t.classList.remove('on'), sec * 1000); }
   banner(text, sub = '', { cls = '', dur = 2.2 } = {}) {
     const b = $('banner'); b.innerHTML = '';
@@ -228,32 +260,24 @@ export class UI {
   /* ---------- 덧창 ---------- */
   openSheet(id) { const s = $(id); s.hidden = false; return s; }
   closeSheet(s) { if (typeof s === 'string') s = $(s); if (s && !s.hidden) { s.hidden = true; s.dispatchEvent(new Event('closed')); } }
-  anySheet() { return [...document.querySelectorAll('.sheet')].some(s => !s.hidden); }
   showTitle(on) { $('title').classList.toggle('off', !on); }
 
-  tables(title, rows, onPick) {
-    $('tables-title').textContent = title;
-    const ol = $('table-list'); ol.innerHTML = '';
-    rows.forEach((r, i) => {
-      const li = el('li', r.locked ? 'locked' : r.done ? 'done' : '');
-      li.innerHTML = `<span class="no">${i + 1}</span><span class="t">${r.name}<small>기본 판돈 ${fmt(r.ante)}</small></span><span class="who">${r.who}</span>`;
-      const b = el('button', '', r.locked ? '잠김' : r.done ? '다시' : '입장'); b.type = 'button'; b.disabled = r.locked;
-      b.addEventListener('click', () => { this.onSound('click'); onPick(i); });
-      li.appendChild(b); ol.appendChild(li);
-    });
-    this.openSheet('sheet-tables');
-  }
-
-  result({ eyebrow, title, text, stats, next, again }) {
-    $('result-eyebrow').textContent = eyebrow; $('result-title').textContent = title; $('result-text').textContent = text;
-    $('result-stats').innerHTML = stats.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
-    const nb = $('result-next'), ab = $('result-again');
-    nb.hidden = !next; if (next) nb.innerHTML = `<b>${next}</b>`;
-    ab.hidden = !again; if (again) ab.textContent = again;
-    this.openSheet('sheet-result');
+  /* 게임 중의 물음. buttons: [{ id, label, sub, cls, stay }]. stay인 단추는 눌러도 물음이 남는다. ms가 30초 안쪽이면 남은 시간을 보인다
+     고른 단추의 id로 풀리는 약속을 돌려준다 */
+  ask({ title, text, buttons, ms, onStay }) {
+    $('ask-title').textContent = title; $('ask-text').textContent = text;
+    const box = $('ask-buttons'), time = $('ask-time'), end = performance.now() + ms;
+    box.innerHTML = ''; clearInterval(this.askT); time.hidden = !(ms <= 30000);
+    const tick = () => { time.textContent = `남은 시간 ${Math.max(0, Math.ceil((end - performance.now()) / 1000))}초`; };
+    if (!time.hidden) { tick(); this.askT = setInterval(tick, 200); }
     return new Promise(res => {
-      const done = v => { nb.onclick = ab.onclick = $('result-quit').onclick = null; this.closeSheet('sheet-result'); this.onSound('click'); res(v); };
-      nb.onclick = () => done('next'); ab.onclick = () => done('again'); $('result-quit').onclick = () => done('quit');
+      for (const b of buttons) {
+        const btn = el('button', b.cls || 'plain', b.cls === 'big' ? `<b>${b.label}</b>${b.sub ? `<small>${b.sub}</small>` : ''}` : b.label); btn.type = 'button';
+        btn.addEventListener('click', () => { this.onSound('click'); if (b.stay) { onStay(b.id); return; } this.closeAsk(); res(b.id); });
+        box.appendChild(btn);
+      }
+      $('toast').classList.remove('on'); this.openSheet('sheet-ask'); box.firstElementChild.focus({ preventScroll: true });
     });
   }
+  closeAsk() { clearInterval(this.askT); this.closeSheet('sheet-ask'); }
 }

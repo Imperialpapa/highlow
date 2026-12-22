@@ -1,8 +1,9 @@
-/* 휴대폰 손길: 아래 카드 띠를 눌러 고르기, 두 손가락으로 키우기, 한 손가락으로 옮기기, 원래 크기로. node tests/pinch.mjs */
+/* 휴대폰 손길: 아래 카드 띠를 눌러 고르기, 두 손가락으로 키우기, 한 손가락으로 옮기기, 원래 크기로.
+   먼저 server 폴더에서 npm run dev 를 켜 둔다.  node tests/pinch.mjs [--q=high] */
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { serve, startBrowser, newTab, sleep } from './cdp.mjs';
+import { serve, startBrowser, newTab, makeRoom, sit, sleep } from './cdp.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url)), root = path.join(here, '..'), out = path.join(here, 'out');
 fs.mkdirSync(out, { recursive: true });
 const srv = await serve(root);
@@ -10,10 +11,11 @@ const br = await startBrowser(out, ['--enable-unsafe-swiftshader', '--ignore-gpu
 let bad = 0;
 const check = (name, ok, extra = '') => { console.log((ok ? '  통과 ' : '  실패 ') + name + (extra ? ' · ' + extra : '')); if (!ok) bad++; };
 try {
-  const tab = await newTab(br, { width: 390, height: 844, mobile: true, dpr: 2, url: 'http://127.0.0.1:' + srv.port + '/index.html?q=high&table=1&speed=2' });
+  const q = (process.argv.find(a => a.startsWith('--q=')) || '--q=high').slice(4);
+  const tab = await newTab(br, { width: 390, height: 844, mobile: true, dpr: 2, alone: true, url: 'http://127.0.0.1:' + srv.port + '/index.html?q=' + q });
   const touch = (type, pts) => tab.s('Input.dispatchTouchEvent', { type, touchPoints: pts.map((p, i) => ({ x: p[0], y: p[1], id: i + 1 })) });
   const view = () => tab.eval('JSON.parse(JSON.stringify(M7.view))');
-  await tab.waitFor('window.M7 && M7.ready === true', 30000);
+  await sit(tab, await makeRoom());
   await tab.waitFor('M7.state().picking', 30000);
   await sleep(600);
 
